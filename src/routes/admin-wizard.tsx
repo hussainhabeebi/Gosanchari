@@ -680,7 +680,19 @@ async function saveStep3(c: Context<AppEnv>, p: PropertyRow) {
       const key = `r${r.id}_${pk}`
       // Every date range of this period shares the rate table below (one row per range × meal plan).
       const ranges = submittedRanges(f, key)
-      if (!ranges.length) continue
+      if (!ranges.length) {
+        // Every date range of this period was removed (the last one's × empties its dates): delete the period's saved
+        // rates. Only when this room's period was on the submitted form, so rooms not shown are never touched.
+        if (`${key}_from` in f.__all) {
+          for (const x of old.filter((x) => x.room_id === r.id && x.kind === kind && x.supplement == null)) {
+            deleted.add(x.id)
+            stmts.push(c.env.DB.prepare("DELETE FROM season_rates WHERE id = ? AND property_id = ? AND source = 'wizard'").bind(x.id, p.id))
+            if (x.meal_plan) cleared.add(x.meal_plan)
+            roomChanged = true
+          }
+        }
+        continue
+      }
       const group = `wizard:${r.id}:${kind}`
       for (const [plan] of PLANS) {
         const olds = old.filter((x) => x.room_id === r.id && x.kind === kind && x.meal_plan === plan && x.supplement == null).sort((a, b) => a.start_date.localeCompare(b.start_date))
@@ -723,6 +735,11 @@ async function saveStep3(c: Context<AppEnv>, p: PropertyRow) {
       else write(undefined, [p.id, r.id, str(descs[k], 60) || 'Peak time', from, to, null, null, null, null, null, null, amt, amt, 'special', null, uid])
       saved++
     })
+    // All of this room's rates were removed: drop the public / staff figures the wizard had copied onto the room, so a
+    // deleted rate is not still shown as its "from" price. Rooms that never had wizard rates are left alone.
+    const hadRates = old.some((x) => x.room_id === r.id && x.supplement == null)
+    const leftRates = old.some((x) => x.room_id === r.id && x.supplement == null && !deleted.has(x.id))
+    if (roomChanged && hadRates && !leftRates && !regular) stmts.push(c.env.DB.prepare('UPDATE rooms SET base_rate = 0, weekend_rate = NULL, staff_rate = NULL WHERE id = ? AND property_id = ?').bind(r.id, p.id))
     if (regular && roomChanged) {
       // Private-only rows do not invent a legacy public base rate.
       stmts.push(c.env.DB.prepare(`UPDATE rooms SET base_rate = ?, weekend_rate = ?, staff_rate = COALESCE(?, staff_rate)${perms.view_net_rates ? ', net_rate = COALESCE(?, net_rate)' : ''} WHERE id = ?`).bind(...[regular.wk, regular.we, regular.staff, ...(perms.view_net_rates ? [regular.net] : []), r.id]))
