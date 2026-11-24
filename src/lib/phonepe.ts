@@ -26,17 +26,26 @@ export class PhonePeError extends Error {
   constructor(message: string, readonly status?: number, readonly code?: string) { super(message) }
 }
 
-async function call(url: string, init: RequestInit): Promise<any> {
+/** Which call failed and what PhonePe said, for the staff page and Cloudflare logs. Never includes keys or tokens. */
+function fail(step: string, message: string, status?: number, code?: string): never {
+  console.error('PhonePe error', JSON.stringify({ step, status, code, message }))
+  throw new PhonePeError(`${step}: ${message}`, status, code)
+}
+
+async function call(step: string, url: string, init: RequestInit): Promise<any> {
   let res: Response
   try {
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) })
-  } catch {
-    throw new PhonePeError('Could not reach PhonePe. Please try again.')
+  } catch (e) {
+    fail(step, `could not reach PhonePe (${e instanceof Error ? e.name : 'network error'})`)
   }
   const text = await res.text()
   let body: any = null
   try { body = text ? JSON.parse(text) : null } catch { body = null }
-  if (!res.ok) throw new PhonePeError(`PhonePe returned ${res.status}${body?.code ? ` (${body.code})` : ''}.`, res.status, body?.code)
+  if (!res.ok) {
+    const detail = [body?.code, body?.message, body?.error, body?.error_description].filter((x) => typeof x === 'string' && x).join(' – ').slice(0, 200)
+    fail(step, `HTTP ${res.status}${detail ? ` ${detail}` : ''}`, res.status, typeof body?.code === 'string' ? body.code : undefined)
+  }
   return body
 }
 
@@ -52,9 +61,9 @@ export async function accessToken(env: Env, force = false): Promise<string> {
   const body = new URLSearchParams({
     client_id: env.PHONEPE_CLIENT_ID!, client_version: String(env.PHONEPE_CLIENT_VERSION!), client_secret: env.PHONEPE_CLIENT_SECRET!, grant_type: 'client_credentials',
   })
-  const r = await call(HOSTS[mode].token, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+  const r = await call('Sign-in (auth token)', HOSTS[mode].token, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
   const token = typeof r?.access_token === 'string' ? r.access_token : ''
-  if (!token) throw new PhonePeError('PhonePe did not return an access token.')
+  if (!token) fail('Sign-in (auth token)', 'no access_token in the response')
   const expiresAt = Number(r.expires_at) || 0 // epoch seconds
   const ttl = expiresAt ? Math.floor(expiresAt - Date.now() / 1000 - 120) : 600
   if (ttl >= 60) await env.KV.put(key, token, { expirationTtl: ttl })
@@ -62,9 +71,9 @@ export async function accessToken(env: Env, force = false): Promise<string> {
 }
 
 /** Calls PhonePe with the token; a 401 refreshes the token once. */
-async function authed(env: Env, path: string, init: RequestInit = {}): Promise<any> {
+async function authed(env: Env, step: string, path: string, init: RequestInit = {}): Promise<any> {
   const url = HOSTS[phonepeEnv(env)].base + path
-  const send = async (token: string) => call(url, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `O-Bearer ${token}`, ...(init.headers ?? {}) } })
+  const send = async (token: string) => call(step, url, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `O-Bearer ${token}`, ...(init.headers ?? {}) } })
   try {
     return await send(await accessToken(env))
   } catch (e) {
@@ -77,7 +86,7 @@ export interface CreatedOrder { orderId: string | null; redirectUrl: string; exp
 
 /** Create a Standard Checkout order. amount in rupees (sent as paise). */
 export async function createOrder(env: Env, o: { merchantOrderId: string; amountRupees: number; redirectUrl: string; expireAfterSec: number; message: string; udf: string[] }): Promise<CreatedOrder> {
-  const r = await authed(env, '/checkout/v2/pay', {
+  const r = await authed(env, 'Create payment', '/checkout/v2/pay', {
     method: 'POST',
     body: JSON.stringify({
       merchantOrderId: o.merchantOrderId,
@@ -88,7 +97,7 @@ export async function createOrder(env: Env, o: { merchantOrderId: string; amount
     }),
   })
   const redirectUrl = typeof r?.redirectUrl === 'string' ? r.redirectUrl : ''
-  if (!/^https:\/\//.test(redirectUrl)) throw new PhonePeError('PhonePe did not return a checkout page.')
+  if (!/^https:\/\//.test(redirectUrl)) fail('Create payment', 'no redirectUrl in the response')
   return { orderId: r.orderId ?? null, redirectUrl, expireAt: r.expireAt ? new Date(Number(r.expireAt)).toISOString() : null, state: r.state ?? null }
 }
 
@@ -103,7 +112,7 @@ export interface OrderStatus {
 
 /** The authoritative state of an order, straight from PhonePe. */
 export async function orderStatus(env: Env, merchantOrderId: string): Promise<OrderStatus> {
-  const r = await authed(env, `/checkout/v2/order/${encodeURIComponent(merchantOrderId)}/status?details=false`, { method: 'GET' })
+  const r = await authed(env, 'Order status', `/checkout/v2/order/${encodeURIComponent(merchantOrderId)}/status?details=false`, { method: 'GET' })
   const details: any[] = Array.isArray(r?.paymentDetails) ? r.paymentDetails : []
   const done = details.find((d) => d?.state === 'COMPLETED') ?? details[details.length - 1] ?? null
   return {

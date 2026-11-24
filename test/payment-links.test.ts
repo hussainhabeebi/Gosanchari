@@ -365,3 +365,19 @@ describe('Test Mode payments are kept apart from real money', () => {
     expect(f.pp.calls.pay).toBe(0)
   })
 })
+
+describe('PhonePe errors are shown to staff', () => {
+  it('records which step failed and what PhonePe said, without any secret', async () => {
+    const f = await setup()
+    f.env.PHONEPE_CLIENT_SECRET = 'wrong-secret'
+    await f.create({})
+    const l = f.link()
+    expect(f.msg(await f.req(`/pay/${l.token}`, { method: 'POST', body: {} }))).toContain('could not start the payment')
+    const [a] = f.attempts(l.id)
+    expect(a.state).toBe('FAILED')
+    expect(a.error_code).toBe('Sign-in (auth token): HTTP 401')
+    const page = await (await f.req(`/staff/payment-links/${l.id}`, { cookie: f.sales.cookie })).text()
+    expect(page).toContain('Sign-in (auth token): HTTP 401')
+    expect(page).not.toContain('wrong-secret')
+  })
+})

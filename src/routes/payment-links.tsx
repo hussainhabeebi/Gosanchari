@@ -180,8 +180,8 @@ paymentLinkRoutes.get('/staff/payment-links/:id', requirePerm('manage_bookings')
       )}
       {attempts.length > 0 && (
         <section class="card stack"><h2>Payment attempts</h2>
-          <Table head={['Started', 'PhonePe order', 'State', 'Transaction', 'Last checked']}>
-            {attempts.map((a) => <tr><td class="small">{fmtDateTime(a.created_at)}</td><td class="small">{a.merchant_order_id}</td><td>{a.state === 'MISMATCH' ? <strong class="error">Amount mismatch — check in PhonePe</strong> : a.state}</td><td class="small">{a.transaction_id ?? '—'}</td><td class="small">{a.last_checked_at ? fmtDateTime(a.last_checked_at) : '—'}</td></tr>)}
+          <Table head={['Started', 'PhonePe order', 'State', 'Transaction', 'PhonePe error', 'Last checked']}>
+            {attempts.map((a) => <tr><td class="small">{fmtDateTime(a.created_at)}</td><td class="small">{a.merchant_order_id}</td><td>{a.state === 'MISMATCH' ? <strong class="error">Amount mismatch — check in PhonePe</strong> : a.state}</td><td class="small">{a.transaction_id ?? '—'}</td><td class="small">{a.error_code ?? '—'}</td><td class="small">{a.last_checked_at ? fmtDateTime(a.last_checked_at) : '—'}</td></tr>)}
           </Table>
         </section>
       )}

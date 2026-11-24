@@ -251,7 +251,7 @@ export async function startPayment(env: Env, link: PaymentLink): Promise<{ redir
     return { redirect: order.redirectUrl }
   } catch (e) {
     if (!(e instanceof PhonePeError)) throw e
-    await run(env, "UPDATE payment_link_attempts SET state = 'FAILED', error_code = ?, updated_at = ? WHERE id = ?", (e.code ?? e.message).slice(0, 80), nowIso(), attemptId)
+    await run(env, "UPDATE payment_link_attempts SET state = 'FAILED', error_code = ?, updated_at = ? WHERE id = ?", e.message.slice(0, 250), nowIso(), attemptId)
     return { err: 'We could not start the payment with PhonePe. Please try again in a minute.' }
   }
 }
