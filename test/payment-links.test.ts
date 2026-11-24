@@ -49,9 +49,9 @@ function phonepe() {
   }
 }
 
-async function setup(configured = true) {
+async function setup(configured = true, mode: 'production' | 'sandbox' = 'production') {
   const f = appFixture()
-  if (configured) Object.assign(f.env, { PHONEPE_ENV: 'sandbox', PHONEPE_CLIENT_ID: 'TESTCLIENT', PHONEPE_CLIENT_SECRET: 'test-secret', PHONEPE_CLIENT_VERSION: '1', PHONEPE_WEBHOOK_USERNAME: 'gs-hook', PHONEPE_WEBHOOK_PASSWORD: 'hook-pass-123' })
+  if (configured) Object.assign(f.env, { PHONEPE_ENV: mode, PHONEPE_CLIENT_ID: 'TESTCLIENT', PHONEPE_CLIENT_SECRET: 'test-secret', PHONEPE_CLIENT_VERSION: '1', PHONEPE_WEBHOOK_USERNAME: 'gs-hook', PHONEPE_WEBHOOK_PASSWORD: 'hook-pass-123' })
   const pp = phonepe()
   const sales = await f.user('sales', 'pay-sales@example.test')
   const admin = await f.user('admin', 'pay-admin@example.test')
@@ -274,7 +274,7 @@ describe('admin payment collections', () => {
     const other = await f.user('sales', 'pay-other2@example.test')
     await f.create({ amount: '700', booking_ref: 'BK-OTHER' }, other.cookie)
     const dash = await (await f.req('/admin/payment-links', { cookie: f.admin.cookie })).text()
-    for (const s of ['sales tester', 'T1PP', '₹3,000', '₹700', 'TEST MODE']) expect(dash).toContain(s)
+    for (const s of ['sales tester', 'T1PP', '₹3,000', '₹700', 'PhonePe: live']) expect(dash).toContain(s)
     const onlyOther = await (await f.req(`/admin/payment-links?staff=${other.id}`, { cookie: f.admin.cookie })).text()
     expect(onlyOther).toContain('BK-OTHER'); expect(onlyOther).not.toContain('T1PP')
     const onlyPaid = await (await f.req('/admin/payment-links?status=paid', { cookie: f.admin.cookie })).text()
@@ -298,5 +298,70 @@ describe('admin payment collections', () => {
     await f.req('/admin/payment-links', { cookie: f.admin.cookie })
     expect(f.link().status).toBe('paid')
     expect(f.booking().amount_paid).toBe(8000)
+  })
+})
+
+describe('Test Mode payments are kept apart from real money', () => {
+  it('records a Test Mode payment only as TEST: never on the booking, the payments table or live totals', async () => {
+    const f = await setup(true, 'sandbox')
+    await f.create({})
+    const l = f.link()
+    expect(l.mode).toBe('sandbox')
+    const guest = await (await f.req(`/pay/${l.token}`)).text()
+    expect(guest).toContain('TEST PAYMENT')
+    await f.req(`/pay/${l.token}`, { method: 'POST', body: {} })
+    const [a] = f.attempts(l.id)
+    expect(a.mode).toBe('sandbox')
+    f.pp.pay(a.merchant_order_id)
+    await f.req(`/pay/${l.token}/return`)
+    expect(f.link().status).toBe('paid')
+    expect(f.db.prepare('SELECT mode FROM payment_link_receipts').all()).toEqual([{ mode: 'sandbox' }])
+    expect(f.booking()).toEqual({ amount_paid: 5000, payment_status: 'partial', status: 'confirmed' })
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM payments WHERE booking_id = ?').get(f.bid)).toEqual({ n: 1 - 1 })
+    const staffPage = await (await f.req(`/staff/payment-links/${l.id}`, { cookie: f.sales.cookie })).text()
+    expect(staffPage).toContain('Collected online for BK-PAY1: ₹0')
+    expect(staffPage).toContain('Test Mode payments (not real money, not counted): 1 · ₹3,000')
+    expect(staffPage).toContain('>TEST<')
+    const dash = await (await f.req('/admin/payment-links', { cookie: f.admin.cookie })).text()
+    expect(dash).toContain('TEST MODE (sandbox)'); expect(dash).toContain('Test payments (not real)')
+  })
+
+  it('after switching to live, test links cannot be paid or checked and are left out of live reports', async () => {
+    const f = await setup(true, 'sandbox')
+    await f.create({})
+    const t = f.link()
+    await f.req(`/pay/${t.token}`, { method: 'POST', body: {} })
+    f.env.PHONEPE_ENV = 'production'
+    f.pp.pay(f.attempts(t.id)[0].merchant_order_id)
+    const statusCalls = f.pp.calls.status
+    await f.req(`/pay/${t.token}/return`)
+    f.db.prepare("UPDATE payment_link_attempts SET created_at = '2020-01-01T00:00:00.000Z'").run()
+    const live = await (await f.req('/admin/payment-links', { cookie: f.admin.cookie })).text()
+    expect(f.pp.calls.status).toBe(statusCalls) // never asked PhonePe live about a test order
+    expect(f.link().status).toBe('pending')
+    expect(live).toContain('No payment links match')
+    expect(f.msg(await f.req(`/pay/${t.token}`, { method: 'POST', body: {} }))).toContain('test payment link and cannot be paid')
+    expect(await (await f.req(`/pay/${t.token}`)).text()).not.toContain('with PhonePe</button>')
+    const all = await (await f.req('/admin/payment-links?mode=all', { cookie: f.admin.cookie })).text()
+    expect(all).toContain('BK-PAY1')
+    const csv = await (await f.req('/admin/payment-links/export?mode=all', { cookie: f.admin.cookie })).text()
+    expect(csv.split('\n')[1]).toContain('TEST')
+    // A new link made now is live and works normally.
+    await f.create({ amount: '1500' })
+    const l = f.link()
+    expect(l.mode).toBe('production')
+    await f.req(`/pay/${l.token}`, { method: 'POST', body: {} })
+    f.pp.pay(f.attempts(l.id)[0].merchant_order_id)
+    await f.req(`/pay/${l.token}/return`)
+    expect(f.booking().amount_paid).toBe(6500)
+  })
+
+  it('a live link cannot be paid while PhonePe is switched back to Test Mode', async () => {
+    const f = await setup(true, 'production')
+    await f.create({})
+    const l = f.link()
+    f.env.PHONEPE_ENV = 'sandbox'
+    expect(f.msg(await f.req(`/pay/${l.token}`, { method: 'POST', body: {} }))).toContain('temporarily unavailable')
+    expect(f.pp.calls.pay).toBe(0)
   })
 })

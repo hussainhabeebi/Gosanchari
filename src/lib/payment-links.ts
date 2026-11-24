@@ -7,10 +7,12 @@
 //   matches. Browser redirects and webhooks only trigger that server-side check.
 // - Each completed PhonePe order is recorded once (unique merchant_order_id in payment_link_receipts); for booking
 //   records it is also added to the booking's amount paid once (applyOnlinePayment).
+// - Test Mode (PHONEPE_ENV=sandbox) and live are kept apart: every row carries its mode, a link can only be paid and
+//   checked in the mode it was made in, and test payments never reach bookings, the payments table or live totals.
 import type { Env } from '../env'
 import { all, first, insertId, logActivity, run } from './db'
 import { applyOnlinePayment } from './bookings'
-import { createOrder, orderStatus, PhonePeError, phonepeConfigured } from './phonepe'
+import { createOrder, orderStatus, PhonePeError, phonepeConfigured, phonepeEnv, type PhonePeEnv } from './phonepe'
 import { normalizePhone, nowIso, randomToken } from './util'
 
 export type LinkStatus = 'pending' | 'failed' | 'paid' | 'expired' | 'cancelled'
@@ -25,6 +27,7 @@ export interface PaymentLink {
   guest_phone: string | null
   amount: number
   note: string
+  mode: PhonePeEnv
   status: LinkStatus
   expires_at: string
   paid_at: string | null
@@ -42,6 +45,7 @@ export interface Attempt {
   id: number
   link_id: number
   merchant_order_id: string
+  mode: PhonePeEnv
   phonepe_order_id: string | null
   redirect_url: string | null
   order_expires_at: string | null
@@ -68,6 +72,10 @@ export function effectiveStatus(l: Pick<PaymentLink, 'status' | 'expires_at'>, n
   return l.status
 }
 export const payable = (l: Pick<PaymentLink, 'status' | 'expires_at'>) => ['pending', 'failed'].includes(effectiveStatus(l))
+
+/** A link can only be paid (and its payments checked) with the PhonePe keys of the mode it was made in. */
+export const sameMode = (env: Env, l: Pick<PaymentLink, 'mode'>) => l.mode === phonepeEnv(env)
+export const isTest = (l: Pick<PaymentLink, 'mode'>) => l.mode !== 'production'
 
 export const linkUrl = (env: Env, l: Pick<PaymentLink, 'token'>) => new URL(`/pay/${l.token}`, env.SITE_URL).href
 
@@ -118,11 +126,11 @@ export async function createLink(env: Env, userId: number, input: { booking_ref:
   const expires = new Date(Date.now() + days * 86_400_000).toISOString()
   const id = await insertId(
     env,
-    `INSERT INTO payment_links (token, booking_ref, booking_id, confirmation_request_id, guest_name, guest_phone, amount, note, expires_at, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    randomToken(24), ref, booking_id, confirmation_request_id, name, phone, amount, input.note.trim().slice(0, 300), expires, userId,
+    `INSERT INTO payment_links (token, booking_ref, booking_id, confirmation_request_id, guest_name, guest_phone, amount, note, mode, expires_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    randomToken(24), ref, booking_id, confirmation_request_id, name, phone, amount, input.note.trim().slice(0, 300), phonepeEnv(env), expires, userId,
   )
-  await logActivity(env, userId, 'payment_link.created', 'payment_link', id, { booking_ref: ref, amount })
+  await logActivity(env, userId, 'payment_link.created', 'payment_link', id, { booking_ref: ref, amount, mode: phonepeEnv(env) })
   return { link: (await first<PaymentLink>(env, 'SELECT * FROM payment_links WHERE id = ?', id))! }
 }
 
@@ -131,6 +139,8 @@ const latestAttempt = (env: Env, linkId: number) => first<Attempt>(env, 'SELECT 
 /** Ask PhonePe about one attempt and apply the answer. Safe to call any number of times, from anywhere. */
 export async function reconcileAttempt(env: Env, attempt: Attempt): Promise<Attempt['state']> {
   if (attempt.recorded || ['COMPLETED', 'MISMATCH'].includes(attempt.state)) return attempt.state
+  // A Test Mode order cannot be looked up with live keys (or the other way round): leave it as it is.
+  if (attempt.mode !== phonepeEnv(env)) return attempt.state
   const link = await first<PaymentLink>(env, 'SELECT * FROM payment_links WHERE id = ?', attempt.link_id)
   if (!link) return attempt.state
   const st = await orderStatus(env, attempt.merchant_order_id)
@@ -158,10 +168,11 @@ export async function reconcileAttempt(env: Env, attempt: Attempt): Promise<Atte
 /** Count a completed PhonePe order exactly once (each step is idempotent, so a retry after a crash completes it). */
 async function recordCompleted(env: Env, link: PaymentLink, attempt: Attempt, transactionId: string | null, paymentMode: string | null, now: string) {
   const fresh = await env.DB.prepare(
-    `INSERT INTO payment_link_receipts (link_id, attempt_id, merchant_order_id, booking_ref, amount, transaction_id, payment_mode, paid_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(merchant_order_id) DO NOTHING`,
-  ).bind(link.id, attempt.id, attempt.merchant_order_id, link.booking_ref, link.amount, transactionId, paymentMode, now).run()
-  const paymentId = link.booking_id ? await applyOnlinePayment(env, link.booking_id, link.amount, attempt.merchant_order_id, transactionId) : null
+    `INSERT INTO payment_link_receipts (link_id, attempt_id, merchant_order_id, booking_ref, mode, amount, transaction_id, payment_mode, paid_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(merchant_order_id) DO NOTHING`,
+  ).bind(link.id, attempt.id, attempt.merchant_order_id, link.booking_ref, attempt.mode, link.amount, transactionId, paymentMode, now).run()
+  // Test Mode payments are not real money: they never reach the booking or the payments table.
+  const paymentId = link.booking_id && attempt.mode === 'production' ? await applyOnlinePayment(env, link.booking_id, link.amount, attempt.merchant_order_id, transactionId) : null
   await env.DB.batch([
     env.DB.prepare("UPDATE payment_link_attempts SET state = 'COMPLETED', recorded = 1, transaction_id = ?, payment_mode = ?, last_checked_at = ?, updated_at = ? WHERE id = ?")
       .bind(transactionId, paymentMode, now, now, attempt.id),
@@ -178,7 +189,7 @@ async function recordCompleted(env: Env, link: PaymentLink, attempt: Attempt, tr
 /** Re-check every open attempt of a link with PhonePe (staff "Check status", the return page, the daily job). */
 export async function reconcileLink(env: Env, linkId: number) {
   if (!phonepeConfigured(env)) return
-  const open = await all<Attempt>(env, "SELECT * FROM payment_link_attempts WHERE link_id = ? AND state IN ('CREATED','PENDING') AND recorded = 0 ORDER BY id", linkId)
+  const open = await all<Attempt>(env, "SELECT * FROM payment_link_attempts WHERE link_id = ? AND mode = ? AND state IN ('CREATED','PENDING') AND recorded = 0 ORDER BY id", linkId, phonepeEnv(env))
   for (const a of open) {
     try { await reconcileAttempt(env, a) } catch (e) { if (!(e instanceof PhonePeError)) throw e }
   }
@@ -190,8 +201,8 @@ export async function reconcileStale(env: Env, limit = 10) {
   const cutoff = new Date(Date.now() - 3 * 60_000).toISOString()
   const stale = await all<Attempt>(
     env,
-    "SELECT * FROM payment_link_attempts WHERE state IN ('CREATED','PENDING') AND recorded = 0 AND created_at < ? AND (last_checked_at IS NULL OR last_checked_at < ?) ORDER BY id LIMIT ?",
-    cutoff, cutoff, limit,
+    "SELECT * FROM payment_link_attempts WHERE mode = ? AND state IN ('CREATED','PENDING') AND recorded = 0 AND created_at < ? AND (last_checked_at IS NULL OR last_checked_at < ?) ORDER BY id LIMIT ?",
+    phonepeEnv(env), cutoff, cutoff, limit,
   )
   for (const a of stale) {
     try { await reconcileAttempt(env, a) } catch (e) { if (!(e instanceof PhonePeError)) throw e }
@@ -211,6 +222,7 @@ export async function expireLinks(env: Env) {
 export async function startPayment(env: Env, link: PaymentLink): Promise<{ redirect: string } | { paid: true } | { err: string }> {
   if (!phonepeConfigured(env)) return { err: 'Online payment is not available yet. Please contact Go Sanchari.' }
   if (!payable(link)) return { err: 'This payment link is no longer active. Please ask Go Sanchari for a new link.' }
+  if (!sameMode(env, link)) return { err: isTest(link) ? 'This was a test payment link and cannot be paid. Please ask Go Sanchari for a new link.' : 'Online payment is temporarily unavailable. Please contact Go Sanchari.' }
   const last = await latestAttempt(env, link.id)
   if (last && ['CREATED', 'PENDING'].includes(last.state)) {
     try {
@@ -226,7 +238,7 @@ export async function startPayment(env: Env, link: PaymentLink): Promise<{ redir
   if (count >= 20) return { err: 'Too many payment attempts on this link. Please ask Go Sanchari for a new link.' }
   // Letters and digits only, well under PhonePe's length limit.
   const merchantOrderId = `GSPL${link.id}N${count + 1}${randomToken(6).replace(/[^A-Za-z0-9]/g, '').slice(0, 6)}`
-  const attemptId = await insertId(env, 'INSERT INTO payment_link_attempts (link_id, merchant_order_id) VALUES (?, ?)', link.id, merchantOrderId)
+  const attemptId = await insertId(env, 'INSERT INTO payment_link_attempts (link_id, merchant_order_id, mode) VALUES (?, ?, ?)', link.id, merchantOrderId, link.mode)
   try {
     const order = await createOrder(env, {
       merchantOrderId, amountRupees: link.amount, expireAfterSec: ORDER_WINDOW_SEC,
@@ -244,6 +256,9 @@ export async function startPayment(env: Env, link: PaymentLink): Promise<{ redir
   }
 }
 
-/** Total confirmed online collection for a booking reference. */
+/** Total confirmed online collection for a booking reference (live payments only; test payments are counted apart). */
 export const collectedFor = (env: Env, ref: string) =>
-  first<{ total: number; n: number }>(env, 'SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM payment_link_receipts WHERE booking_ref = ? COLLATE NOCASE', ref)
+  first<{ total: number; n: number; test_total: number; test_n: number }>(env,
+    `SELECT COALESCE(SUM(CASE WHEN mode = 'production' THEN amount END), 0) AS total, COUNT(CASE WHEN mode = 'production' THEN 1 END) AS n,
+       COALESCE(SUM(CASE WHEN mode != 'production' THEN amount END), 0) AS test_total, COUNT(CASE WHEN mode != 'production' THEN 1 END) AS test_n
+     FROM payment_link_receipts WHERE booking_ref = ? COLLATE NOCASE`, ref)

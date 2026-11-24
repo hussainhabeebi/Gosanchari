@@ -13,7 +13,7 @@ import { getSettings } from '../lib/settings'
 import { fmtDate, fmtDateTime, int, isDate, money, nowIso, str, toCsv, todayIST } from '../lib/util'
 import { phonepeConfigured, phonepeEnv, webhookAuthorised, webhookConfigured, PhonePeError } from '../lib/phonepe'
 import {
-  collectedFor, createLink, effectiveStatus, expireLinks, linkUrl, lookupBookings, payable, reconcileAttempt, reconcileLink, reconcileStale,
+  collectedFor, createLink, effectiveStatus, expireLinks, isTest, linkUrl, lookupBookings, payable, reconcileAttempt, reconcileLink, reconcileStale, sameMode,
   startPayment, STATUS_LABEL, VALIDITY_DAYS, type Attempt, type LinkStatus, type PaymentLink,
 } from '../lib/payment-links'
 import { clientIp, form, pageNum, redirectMsg } from './helpers'
@@ -21,6 +21,8 @@ import { clientIp, form, pageNum, redirectMsg } from './helpers'
 export const paymentLinkRoutes = new Hono<AppEnv>()
 
 const StatusPill = ({ s }: { s: LinkStatus }) => <span class={`pill paylink-${s}`}>{STATUS_LABEL[s]}</span>
+/** Test Mode links are labelled everywhere so they are never taken for real money. */
+const TestTag = ({ l }: { l: Pick<PaymentLink, 'mode'> }) => (isTest(l) ? <span class="pill paylink-test" title="PhonePe Test Mode: no real money">TEST</span> : null)
 const waText = (l: PaymentLink, url: string, business: string) =>
   `Hi ${l.guest_name}, please use this secure PhonePe link to pay ${money(l.amount)} for your ${business} booking ${l.booking_ref}: ${url}\nThe link is valid until ${fmtDate(l.expires_at)}.`
 const waHref = (l: PaymentLink, text: string) => `https://wa.me/${(l.guest_phone ?? '').replace(/\D/g, '')}?text=${encodeURIComponent(text)}`
@@ -52,7 +54,7 @@ paymentLinkRoutes.get('/staff/payment-links', requirePerm('manage_bookings'), as
         {rows.slice(0, 50).map((l) => (
           <tr>
             <td class="small nowrap">{fmtDateTime(l.created_at)}</td>
-            <td>{l.booking_ref}</td>
+            <td>{l.booking_ref} <TestTag l={l} /></td>
             <td>{l.guest_name}<div class="muted small">{l.guest_phone ?? ''}</div></td>
             <td>{money(l.amount)}</td>
             <td><StatusPill s={effectiveStatus(l)} /></td>
@@ -135,12 +137,14 @@ paymentLinkRoutes.get('/staff/payment-links/:id', requirePerm('manage_bookings')
   return page(c, { title: `Payment link · ${l.booking_ref}`, area: 'staff', active: 'payment-links', head: <script src="/content-editor.js" defer /> }, (
     <div class="stack-lg">
       <p><a href="/staff/payment-links">← Payment links</a></p>
-      <div class="row-between"><h1>{money(l.amount)} · {l.booking_ref}</h1><StatusPill s={st} /></div>
+      <div class="row-between"><h1>{money(l.amount)} · {l.booking_ref}</h1><span><TestTag l={l} /> <StatusPill s={st} /></span></div>
       {!phonepeConfigured(c.env) && <NotSetUp />}
+      {isTest(l) && <div class="flash">This is a <strong>Test Mode</strong> link: payments made with it are not real money and are not added to the booking.</div>}
+      {!sameMode(c.env, l) && payable(l) && <div class="flash flash-err">PhonePe is now in {isTest(l) ? 'live' : 'Test'} mode, so this {isTest(l) ? 'test' : 'live'} link cannot be paid. Create a new link.</div>}
       <section class="card stack">
         <p>{l.guest_name}{l.guest_phone ? ` · ${l.guest_phone}` : ''} · valid until {fmtDateTime(l.expires_at)} · created by {l.staff_name ?? '—'} on {fmtDateTime(l.created_at)}</p>
         {l.note && <p class="small">Note: {l.note}</p>}
-        {payable(l) && (
+        {payable(l) && sameMode(c.env, l) && (
           <>
             <Field label="Payment link"><input value={url} readonly data-copy-source /></Field>
             <div class="row wrap-row">
@@ -158,7 +162,8 @@ paymentLinkRoutes.get('/staff/payment-links/:id', requirePerm('manage_bookings')
       </section>
       <section class="card stack">
         <h2>Collected online for {l.booking_ref}: {money(total?.total ?? 0)}</h2>
-        <p class="small muted">{total?.n ?? 0} confirmed PhonePe payment{total?.n === 1 ? '' : 's'} across all links for this booking. Payments at the resort are not included.</p>
+        <p class="small muted">{total?.n ?? 0} confirmed live PhonePe payment{total?.n === 1 ? '' : 's'} across all links for this booking. Payments at the resort are not included.</p>
+        {(total?.test_n ?? 0) > 0 && <p class="small">Test Mode payments (not real money, not counted): {total!.test_n} · {money(total!.test_total)}</p>}
         {siblings.length > 0 && (
           <Table head={['Other links', 'Amount', 'Status', 'Created']}>
             {siblings.map((s) => <tr><td><a href={`/staff/payment-links/${s.id}`}>Link #{s.id}</a></td><td>{money(s.amount)}</td><td><StatusPill s={effectiveStatus(s)} /></td><td class="small">{fmtDateTime(s.created_at)}</td></tr>)}
@@ -227,6 +232,7 @@ paymentLinkRoutes.get('/pay/:token', async (c) => {
     <div class="wrap section paylink-page">
       <section class="card stack paylink-card">
         <p class="eyebrow">{settings.business.name} · secure payment</p>
+        {isTest(l) && <div class="flash"><strong>TEST PAYMENT</strong> — PhonePe Test Mode. No real money is charged.</div>}
         <h1>{money(l.amount)}</h1>
         <p>For booking <strong>{l.booking_ref}</strong> · {l.guest_name}</p>
         {l.note && <p class="muted">{l.note}</p>}
@@ -236,7 +242,7 @@ paymentLinkRoutes.get('/pay/:token', async (c) => {
         {st === 'expired' && <div class="flash flash-err">This payment link has expired. Please contact Go Sanchari for a new link.</div>}
         {st === 'cancelled' && <div class="flash flash-err">This payment link is no longer active. Please contact Go Sanchari.</div>}
         {payable(l) && !checking && (
-          phonepeConfigured(c.env)
+          phonepeConfigured(c.env) && sameMode(c.env, l)
             ? <form method="post" action={`/pay/${l.token}`}><button class="btn btn-lg">Pay {money(l.amount)} with PhonePe</button></form>
             : <p class="muted">Online payment is not available yet. Please contact Go Sanchari.</p>
         )}
@@ -287,15 +293,18 @@ paymentLinkRoutes.post('/webhooks/phonepe', async (c) => {
 })
 
 // ---------- Admin: collections dashboard ----------
-interface Filters { status: string; staff: number; from: string; to: string; q: string }
+interface Filters { mode: string; status: string; staff: number; from: string; to: string; q: string }
 function filters(c: Context<AppEnv>): Filters {
+  // Live and test are never mixed unless asked for: the default is the mode PhonePe is in now.
+  const mode = ['production', 'sandbox', 'all'].includes(c.req.query('mode') ?? '') ? c.req.query('mode')! : phonepeEnv(c.env)
   const status = ['all', 'pending', 'failed', 'paid', 'expired', 'cancelled'].includes(c.req.query('status') ?? '') ? c.req.query('status')! : 'all'
   const from = c.req.query('from') ?? '', to = c.req.query('to') ?? ''
-  return { status, staff: int(c.req.query('staff')), from: isDate(from) ? from : '', to: isDate(to) ? to : '', q: str(c.req.query('q'), 60) }
+  return { mode, status, staff: int(c.req.query('staff')), from: isDate(from) ? from : '', to: isDate(to) ? to : '', q: str(c.req.query('q'), 60) }
 }
 const EFFECTIVE = "CASE WHEN l.status IN ('pending','failed') AND l.expires_at <= ? THEN 'expired' ELSE l.status END"
 function where(f: Filters, now: string) {
   const w: string[] = [], b: (string | number)[] = []
+  if (f.mode !== 'all') { w.push('l.mode = ?'); b.push(f.mode) }
   if (f.status !== 'all') { w.push(`${EFFECTIVE} = ?`); b.push(now, f.status) }
   if (f.staff) { w.push('l.created_by = ?'); b.push(f.staff) }
   // Dates are India time: a day runs from 18:30 UTC the day before.
@@ -304,7 +313,7 @@ function where(f: Filters, now: string) {
   if (f.q) { w.push('(l.booking_ref LIKE ? OR l.guest_name LIKE ? OR l.guest_phone LIKE ? OR l.phonepe_transaction_id LIKE ?)'); b.push(...Array(4).fill(`%${f.q}%`)) }
   return { sql: w.length ? `WHERE ${w.join(' AND ')}` : '', binds: b }
 }
-const qs = (f: Filters) => new URLSearchParams(Object.entries({ status: f.status, staff: f.staff ? String(f.staff) : '', from: f.from, to: f.to, q: f.q }).filter(([, v]) => v)).toString()
+const qs = (f: Filters) => new URLSearchParams(Object.entries({ mode: f.mode, status: f.status, staff: f.staff ? String(f.staff) : '', from: f.from, to: f.to, q: f.q }).filter(([, v]) => v)).toString()
 
 paymentLinkRoutes.get('/admin/payment-links', requirePerm('manage_payments'), async (c) => {
   // Catch payments whose webhook was missed (best effort; never blocks the page).
@@ -338,6 +347,7 @@ paymentLinkRoutes.get('/admin/payment-links', requirePerm('manage_payments'), as
       {!phonepeConfigured(c.env) ? <NotSetUp /> : <p class="small muted">PhonePe: {phonepeEnv(c.env) === 'production' ? 'live' : 'TEST MODE (sandbox) — no real money'}{webhookConfigured(c.env) ? '' : ' · webhook not set up: statuses update when guests return or when checked'}.</p>}
       {flags.length > 0 && <div class="flash flash-err">Needs attention: {flags.map((x) => <a href={`/staff/payment-links/${x.link_id}`}>link #{x.link_id} ({x.reason})</a>).reduce((a: unknown[], el, i) => (i ? [...a, ', ', el] : [el]), [])}.</div>}
       <form method="get" class="row filters-inline wrap-row">
+        <Select name="mode" value={f.mode} options={[['production', 'Live payments'], ['sandbox', 'Test Mode payments'], ['all', 'Live and test']]} />
         <Select name="status" value={f.status} options={[['all', 'Any status'], ['pending', 'Pending'], ['paid', 'Paid'], ['failed', 'Failed'], ['expired', 'Expired'], ['cancelled', 'Cancelled']]} />
         <Select name="staff" value={f.staff || ''} options={[['', 'Any staff'], ...staff.map((s) => [s.id, s.name] as [number, string])]} />
         <label class="small">Created from <input type="date" name="from" value={f.from} /></label>
@@ -348,7 +358,7 @@ paymentLinkRoutes.get('/admin/payment-links', requirePerm('manage_payments'), as
       </form>
       <div class="stats">
         <Stat label="Links" value={sums?.n ?? 0} />
-        <Stat label="Collected" value={money(sums?.collected ?? 0)} hint={`${sums?.paid ?? 0} paid`} />
+        <Stat label={f.mode === 'production' ? 'Collected (live)' : f.mode === 'sandbox' ? 'Test payments (not real)' : 'Live + test'} value={money(sums?.collected ?? 0)} hint={`${sums?.paid ?? 0} paid`} />
         <Stat label="Pending" value={sums?.pending ?? 0} />
         <Stat label="Failed" value={sums?.failed ?? 0} />
       </div>
@@ -357,7 +367,7 @@ paymentLinkRoutes.get('/admin/payment-links', requirePerm('manage_payments'), as
           <tr>
             <td class="small nowrap">{fmtDateTime(l.created_at)}</td>
             <td>{l.staff_name ?? '—'}</td>
-            <td>{l.booking_ref}</td>
+            <td>{l.booking_ref} <TestTag l={l} /></td>
             <td>{l.guest_name}<div class="muted small">{l.guest_phone ?? ''}</div></td>
             <td>{money(l.amount)}</td>
             <td><StatusPill s={l.eff} /></td>
@@ -384,7 +394,7 @@ paymentLinkRoutes.get('/admin/payment-links/export', requirePerm('manage_payment
   const f = filters(c), now = nowIso()
   const { sql, binds } = where(f, now)
   const rows = await all<Record<string, unknown>>(c.env,
-    `SELECT l.id AS link_id, l.created_at, u.name AS staff, l.booking_ref, l.guest_name, l.guest_phone, l.amount, ${EFFECTIVE} AS status,
+    `SELECT l.id AS link_id, CASE WHEN l.mode = 'production' THEN 'live' ELSE 'TEST' END AS mode, l.created_at, u.name AS staff, l.booking_ref, l.guest_name, l.guest_phone, l.amount, ${EFFECTIVE} AS status,
        l.paid_amount, l.paid_at, l.phonepe_transaction_id, l.payment_mode, l.expires_at, l.note
      FROM payment_links l LEFT JOIN users u ON u.id = l.created_by ${sql} ORDER BY l.id`, now, ...binds)
   await logActivity(c.env, c.get('user')!.id, 'export.payment_links', 'payment_link', null, { rows: rows.length })
