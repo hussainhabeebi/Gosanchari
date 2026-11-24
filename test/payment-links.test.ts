@@ -381,3 +381,19 @@ describe('PhonePe errors are shown to staff', () => {
     expect(page).not.toContain('wrong-secret')
   })
 })
+
+describe('a failed status check is shown to staff too', () => {
+  it('keeps the open attempt and records the Order status error on it', async () => {
+    const f = await setup()
+    await f.create({})
+    const l = f.link()
+    await f.req(`/pay/${l.token}`, { method: 'POST', body: {} })
+    const [a] = f.attempts(l.id)
+    f.pp.orders.delete(a.merchant_order_id) // PhonePe answers 404 for the status call
+    expect(f.msg(await f.req(`/pay/${l.token}`, { method: 'POST', body: {} }))).toContain('could not reach PhonePe')
+    const [after] = f.attempts(l.id)
+    expect(after.state).toBe('PENDING')
+    expect(after.error_code).toBe('Order status: HTTP 404 NOT_FOUND')
+    expect(await (await f.req(`/staff/payment-links/${l.id}`, { cookie: f.sales.cookie })).text()).toContain('Order status: HTTP 404 NOT_FOUND')
+  })
+})

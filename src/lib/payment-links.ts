@@ -143,7 +143,14 @@ export async function reconcileAttempt(env: Env, attempt: Attempt): Promise<Atte
   if (attempt.mode !== phonepeEnv(env)) return attempt.state
   const link = await first<PaymentLink>(env, 'SELECT * FROM payment_links WHERE id = ?', attempt.link_id)
   if (!link) return attempt.state
-  const st = await orderStatus(env, attempt.merchant_order_id)
+  let st: Awaited<ReturnType<typeof orderStatus>>
+  try {
+    st = await orderStatus(env, attempt.merchant_order_id)
+  } catch (e) {
+    // Keep the reason on the attempt so staff see it (the attempt stays open and is checked again later).
+    if (e instanceof PhonePeError) await run(env, 'UPDATE payment_link_attempts SET error_code = ?, last_checked_at = ?, updated_at = ? WHERE id = ? AND recorded = 0', e.message.slice(0, 250), nowIso(), nowIso(), attempt.id)
+    throw e
+  }
   const now = nowIso()
   if (st.state === 'COMPLETED') {
     if (st.amountPaise !== link.amount * 100) {
