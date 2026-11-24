@@ -20,6 +20,12 @@ import { clientIp, form, pageNum, redirectMsg } from './helpers'
 
 export const paymentLinkRoutes = new Hono<AppEnv>()
 
+/** Which Cloudflare data centre is running this request (its calls to PhonePe leave from there) and the visitor's country. */
+function servedFrom(c: Context<AppEnv>) {
+  const cf = (c.req.raw as unknown as { cf?: { colo?: string; country?: string } }).cf
+  return { colo: cf?.colo ?? 'unknown', country: cf?.country ?? 'unknown' }
+}
+
 const StatusPill = ({ s }: { s: LinkStatus }) => <span class={`pill paylink-${s}`}>{STATUS_LABEL[s]}</span>
 /** Test Mode links are labelled everywhere so they are never taken for real money. */
 const TestTag = ({ l }: { l: Pick<PaymentLink, 'mode'> }) => (isTest(l) ? <span class="pill paylink-test" title="PhonePe Test Mode: no real money">TEST</span> : null)
@@ -194,7 +200,8 @@ paymentLinkRoutes.post('/staff/payment-links/:id/check', requirePerm('manage_boo
   if (!l) return c.notFound()
   if (!phonepeConfigured(c.env)) return redirectMsg(c, `/staff/payment-links/${l.id}`, { err: 'PhonePe is not connected yet.' })
   await reconcileLink(c.env, l.id)
-  return redirectMsg(c, `/staff/payment-links/${l.id}`, { ok: 'Status checked with PhonePe.' })
+  const w = servedFrom(c)
+  return redirectMsg(c, `/staff/payment-links/${l.id}`, { ok: `Status checked with PhonePe (from Cloudflare location ${w.colo}; you are in ${w.country}).` })
 })
 
 paymentLinkRoutes.post('/staff/payment-links/:id/cancel', requirePerm('manage_bookings'), async (c) => {
@@ -418,6 +425,8 @@ paymentLinkRoutes.get('/admin/payment-links/diagnose', requirePerm('manage_payme
       await logActivity(c.env, c.get('user')!.id, 'payment_link.diagnose', 'payment_link', attempt.link_id, { merchantOrderId: attempt.merchant_order_id, results: result.probes.map((p) => [p.label.slice(0, 2), p.status]) })
     }
   } else if (pick) err = 'Order not found.'
+  const here = servedFrom(c)
+  console.log('PhonePe diagnostic location', JSON.stringify(here))
   return page(c, { title: 'PhonePe diagnostic', area: 'admin', active: 'payment-collections' }, (
     <div class="stack-lg">
       <p><a href="/admin/payment-links">← Payment collections</a></p>
@@ -430,6 +439,7 @@ paymentLinkRoutes.get('/admin/payment-links/diagnose', requirePerm('manage_payme
       </form>
       {result && (
         <section class="card stack">
+          <p>This check ran in Cloudflare location <strong>{here.colo}</strong> (your country: <strong>{here.country}</strong>). PhonePe sees our requests coming from that location; codes like BOM, DEL, MAA, BLR, HYD, CCU are in India.</p>
           <p>Sign-in: <strong>{result.signIn}</strong></p>
           <Table head={['Request', 'HTTP status', 'PhonePe response (first 300 characters)']}>
             {result.probes.map((p) => <tr><td class="small">{p.label}<div class="muted">{p.path}</div></td><td><strong>{p.status ?? '—'}</strong></td><td class="small" style="word-break:break-all">{p.body || '(empty)'}</td></tr>)}
