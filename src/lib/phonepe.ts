@@ -43,8 +43,12 @@ async function call(step: string, url: string, init: RequestInit): Promise<any> 
   let body: any = null
   try { body = text ? JSON.parse(text) : null } catch { body = null }
   if (!res.ok) {
-    const detail = [body?.code, body?.message, body?.error, body?.error_description].filter((x) => typeof x === 'string' && x).join(' – ').slice(0, 200)
-    fail(step, `HTTP ${res.status}${detail ? ` ${detail}` : ''}`, res.status, typeof body?.code === 'string' ? body.code : undefined)
+    let detail = [body?.code, body?.message, body?.error, body?.error_description].filter((x) => typeof x === 'string' && x).join(' – ').slice(0, 200)
+    // Not JSON (e.g. a firewall "Access Denied" page): keep the start of the text and the server header, which tell
+    // PhonePe support exactly what refused the request.
+    if (!detail && text && body === null) detail = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+    const server = res.headers.get('server')
+    fail(step, `HTTP ${res.status}${server ? ` [server: ${server.slice(0, 40)}]` : ''}${detail ? ` ${detail}` : ''}`, res.status, typeof body?.code === 'string' ? body.code : undefined)
   }
   return body
 }
@@ -144,10 +148,16 @@ export interface StatusProbe { label: string; path: string; status: number | nul
  */
 export async function diagnoseOrderStatus(env: Env, merchantOrderId: string, phonepeOrderId: string | null): Promise<{ signIn: string; probes: StatusProbe[] }> {
   let token: string
+  let signIn = 'OK'
   try {
     token = await accessToken(env, true)
   } catch (e) {
-    return { signIn: e instanceof Error ? e.message : 'sign-in failed', probes: [] }
+    signIn = e instanceof Error ? e.message : 'sign-in failed'
+    // A fresh sign-in was refused: still test the status call with the last saved sign-in, if there is one.
+    const cached = await env.KV.get(`phonepe:token:${phonepeEnv(env)}:${await sha256Hex(env.PHONEPE_CLIENT_ID ?? '')}`)
+    if (!cached) return { signIn: `${signIn} (no saved sign-in to test the status call with)`, probes: [] }
+    token = cached
+    signIn += ' — status calls below use the last saved sign-in'
   }
   const base = HOSTS[phonepeEnv(env)].base
   const id = encodeURIComponent(merchantOrderId)
@@ -172,6 +182,6 @@ export async function diagnoseOrderStatus(env: Env, merchantOrderId: string, pho
     }
   }
   console.log('PhonePe status diagnostic', JSON.stringify({ mode: phonepeEnv(env), merchantOrderId, results: probes.map((x) => [x.label.slice(0, 2), x.status]) }))
-  return { signIn: 'OK', probes }
+  return { signIn, probes }
 }
 

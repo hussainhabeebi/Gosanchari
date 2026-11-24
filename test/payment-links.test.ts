@@ -421,3 +421,15 @@ describe('admin PhonePe status diagnostic', () => {
     expect(f.link().status).toBe('pending') // nothing changed
   })
 })
+
+describe('PhonePe refusals are reported in full', () => {
+  it('keeps the start of a non-JSON refusal (e.g. a firewall page) and the server header', async () => {
+    const f = await setup()
+    vi.stubGlobal('fetch', async () => new Response('<html><body><h1>Access Denied</h1>You don\'t have permission. Reference #18.abc</body></html>', { status: 403, headers: { server: 'AkamaiGHost' } }))
+    await f.create({})
+    const l = f.link()
+    await f.req(`/pay/${l.token}`, { method: 'POST', body: {} })
+    expect(f.attempts(l.id)[0].error_code).toBe("Sign-in (auth token): HTTP 403 [server: AkamaiGHost] Access Denied You don't have permission. Reference #18.abc")
+  })
+})
+
