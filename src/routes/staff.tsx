@@ -5,7 +5,7 @@ import { Hono, type Context } from 'hono'
 import type { AppEnv, SessionUser } from '../env'
 import { page } from '../views/layout'
 import { AiNote, Empty, Field, InstallTip, Pager, Pill, Select, Stat, Table } from '../views/components'
-import { hashPassword, permissionsFor, requirePerm, requireStaff, verifyPassword } from '../lib/auth'
+import { hashPassword, permissionsFor, rateLimit, requirePerm, requireStaff, sendPasswordResetEmail, verifyPassword } from '../lib/auth'
 import { all, enqueue, findOrCreateGuest, first, insertId, logActivity, run } from '../lib/db'
 import { enquirySummary, matchProperties, replySuggestion } from '../lib/assist'
 import { aiTranslate, detectLanguage } from '../lib/ai'
@@ -639,7 +639,12 @@ staffRoutes.get('/staff/guests/:id', requirePerm('manage_enquiries'), async (c) 
       <a href="/staff/guests" class="small">← Guests</a>
       <div class="row-between">
         <h1>{g.name || 'Guest'} {g.blocked ? <span class="pill pill-cancelled">blocked</span> : null}</h1>
-        {perms.manage_guests && <form method="post" action={`/admin/guests/${g.id}/block`}><button class="btn btn-sm btn-outline btn-danger">{g.blocked ? 'Unblock guest' : 'Block guest'}</button></form>}
+        <div class="row">
+          {g.email
+            ? <form method="post" action={`/staff/guests/${g.id}/send-reset`} data-confirm={`Email a password reset link to ${g.email}?`}><button class="btn btn-sm btn-outline">Send password reset email</button></form>
+            : <span class="muted small">No email on file — the guest can log in with a phone code.</span>}
+          {perms.manage_guests && <form method="post" action={`/admin/guests/${g.id}/block`}><button class="btn btn-sm btn-outline btn-danger">{g.blocked ? 'Unblock guest' : 'Block guest'}</button></form>}
+        </div>
       </div>
       <p>{g.phone} · {g.email} · prefers {g.language === 'ml' ? 'Malayalam' : 'English'} · since {fmtDate(g.created_at)}</p>
       {travellers.length > 0 && <p class="small">Travels with: {travellers.map((t) => `${t.name}${t.relation ? ` (${t.relation})` : ''}`).join(', ')}</p>}
@@ -685,6 +690,21 @@ staffRoutes.post('/staff/guests/:id/note', requirePerm('manage_enquiries'), asyn
   const gid = int(c.req.param('id'))
   if (str(f.note)) await run(c.env, "INSERT INTO guest_notes (user_id, note, kind, source, created_by) VALUES (?, ?, ?, 'staff', ?)", gid, str(f.note, 500), f.preference ? 'preference' : 'note', c.get('user')!.id)
   return c.redirect(`/staff/guests/${gid}`, 303)
+})
+
+// Staff or admin emails a customer a link to set a new password for email login.
+staffRoutes.post('/staff/guests/:id/send-reset', requirePerm('manage_enquiries'), async (c) => {
+  const gid = int(c.req.param('id'))
+  const g = await first<{ id: number; email: string | null; active: number; blocked: number; merged_into: number | null }>(c.env, "SELECT id, email, active, blocked, merged_into FROM users WHERE id = ? AND role = 'guest'", gid)
+  if (!g) return c.notFound()
+  const back = `/staff/guests/${gid}`
+  if (!g.email) return redirectMsg(c, back, { err: 'This guest has no email address.' })
+  if (!g.active || g.blocked || g.merged_into) return redirectMsg(c, back, { err: 'This account is not active, so a reset link cannot be sent.' })
+  if (!(await rateLimit(c.env, `staff-reset:${gid}`, 3, 3600))) return redirectMsg(c, back, { err: 'A reset link was already sent several times this hour. Please try later.' })
+  const sent = await sendPasswordResetEmail(c.env, g.id, g.email)
+  if (!sent) return redirectMsg(c, back, { err: 'Could not send the email. Please check the email settings.' })
+  await logActivity(c.env, c.get('user')!.id, 'guest.password_reset_sent', 'user', g.id)
+  return redirectMsg(c, back, { ok: `Password reset link sent to ${g.email}. It is valid for 1 hour.` })
 })
 
 staffRoutes.post('/staff/notes/:id/edit', requirePerm('manage_enquiries'), async (c) => {

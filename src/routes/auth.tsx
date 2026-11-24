@@ -4,9 +4,9 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../env'
 import { page } from '../views/layout'
 import { Field, Turnstile } from '../views/components'
-import { createOtp, createSession, destroySession, hashPassword, homeFor, rateLimit, verifyOtp, verifyPassword } from '../lib/auth'
+import { createOtp, createSession, destroySession, hashPassword, homeFor, rateLimit, sendPasswordResetEmail, verifyOtp, verifyPassword } from '../lib/auth'
 import { first, inBackground, insertId, logActivity, run } from '../lib/db'
-import { fillTemplate, sendEmail, sendWhatsApp, verifyTurnstile, whatsappConfigured } from '../lib/integrations'
+import { fillTemplate, sendWhatsApp, verifyTurnstile, whatsappConfigured } from '../lib/integrations'
 import { getSettings } from '../lib/settings'
 import type { Role } from '../lib/permissions'
 import { normalizePhone, randomToken, sha256Hex, str, timingSafeEqual } from '../lib/util'
@@ -227,9 +227,7 @@ authRoutes.post('/forgot', async (c) => {
   const email = str(f.email, 120).toLowerCase()
   const u = await first<{ id: number }>(c.env, 'SELECT id FROM users WHERE email = ? AND active = 1', email)
   if (u && (await rateLimit(c.env, `forgot:${email}`, 3, 3600))) {
-    const token = randomToken(32)
-    await c.env.KV.put(`reset:${await sha256Hex(token)}`, String(u.id), { expirationTtl: 3600 })
-    await sendEmail(c.env, email, 'Reset your Go Sanchari password', `<p>Click to set a new password (valid for 1 hour):</p><p><a href="${c.env.SITE_URL}/reset/${token}">Reset password</a></p>`)
+    await sendPasswordResetEmail(c.env, u.id, email)
   }
   return redirectMsg(c, '/login?tab=email', { ok: 'If that email has an account, a reset link is on its way.' })
 })
