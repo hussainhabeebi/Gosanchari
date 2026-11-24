@@ -92,6 +92,7 @@ const STAFF_NAV: { key: string; href: string; label: string; perm?: keyof Permis
   { key: 'calendar', href: '/staff/calendar', label: 'Availability', perm: 'manage_bookings' },
   { key: 'confirmation-requests', href: '/staff/confirmation-requests', label: 'Confirmation requests', perm: 'manage_quotes' },
   { key: 'vouchers', href: '/staff/vouchers', label: 'My vouchers', perm: 'manage_bookings' },
+  { key: 'payment-links', href: '/staff/payment-links', label: 'Payment links', perm: 'manage_bookings' },
   { key: 'guests', href: '/staff/guests', label: 'Guests', perm: 'manage_enquiries' },
   { key: 'tasks', href: '/staff/tasks', label: 'Follow-ups', perm: 'manage_enquiries' },
   { key: 'profile', href: '/staff/profile', label: 'My profile' },
@@ -179,6 +180,8 @@ const NAV_GROUPS: NavGroup[] = [
     { key: 'vouchers', href: '/staff/vouchers', label: 'My vouchers', perm: 'manage_bookings' },
     { key: 'booking-approvals', href: '/admin/booking-approvals', label: 'Booking Approvals', perm: 'approve_vouchers' },
     { key: 'voucher-approvals', href: '/admin/vouchers', label: 'Voucher approvals', perm: 'approve_vouchers' },
+    { key: 'payment-links', href: '/staff/payment-links', label: 'Payment links', perm: 'manage_bookings' },
+    { key: 'payment-collections', href: '/admin/payment-links', label: 'Payment collections', perm: 'manage_payments' },
     { key: 'payments', href: '/admin/payments', label: 'Payments & refunds', perm: 'manage_payments' },
   ] },
   { label: 'Customers', icon: 'people', items: [

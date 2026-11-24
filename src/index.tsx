@@ -34,6 +34,7 @@ import { apiRoutes } from './routes/api'
 import { integrationRoutes } from './routes/admin-integrations'
 import { b2bRateRoutes } from './routes/b2b-rates'
 import { blogRoutes } from './routes/blog'
+import { paymentLinkRoutes } from './routes/payment-links'
 import { adminBlogRoutes } from './routes/admin-blog'
 import { handleQueue } from './jobs/queue'
 import { handleScheduled } from './jobs/cron'
@@ -113,6 +114,7 @@ app.route('/', staffRoomRoutes)
 app.route('/', rateSheetRoutes)
 app.route('/', b2bRateRoutes)
 app.route('/', blogRoutes)
+app.route('/', paymentLinkRoutes)
 app.route('/', adminBlogRoutes)
 app.route('/', assistantRoutes)
 app.route('/', wizardRoutes)

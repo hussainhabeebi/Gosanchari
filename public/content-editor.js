@@ -154,3 +154,48 @@
     })
   }).observe(document.body, { childList: true, subtree: true })
 })();
+
+// Payment links: "Copy link" buttons, and "Find booking" that fills the reference, guest name and phone.
+;(function () {
+  'use strict'
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('[data-copy-text]')
+    if (!btn) return
+    var text = btn.getAttribute('data-copy-text'), label = btn.textContent
+    function done(ok) { btn.textContent = ok ? 'Copied!' : 'Copy failed — select the link and copy it'; setTimeout(function () { btn.textContent = label }, 2000) }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true) }, function () { done(false) })
+    else { var src = document.querySelector('[data-copy-source]'); if (src) { src.select(); done(document.execCommand('copy')) } else done(false) }
+  })
+  document.querySelectorAll('[data-booking-lookup]').forEach(function (box) {
+    var input = box.querySelector('[data-lookup-input]'), list = box.querySelector('[data-lookup-results]'), form = box.closest('form'), timer = null, seq = 0
+    if (!input || !list || !form) return
+    function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
+    function fill(item) {
+      ;[['ref', item.ref], ['guest_name', item.guest_name], ['guest_phone', item.guest_phone]].forEach(function (p) {
+        var f = form.querySelector('[data-fill="' + p[0] + '"]'); if (f && p[1]) f.value = p[1]
+      })
+      list.hidden = true; input.value = item.ref
+      var amount = form.querySelector('[name=amount]'); if (amount) amount.focus()
+    }
+    input.addEventListener('input', function () {
+      clearTimeout(timer)
+      var q = input.value.trim()
+      if (q.length < 2) { list.hidden = true; return }
+      timer = setTimeout(function () {
+        var mine = ++seq
+        fetch(box.getAttribute('data-lookup-url') + '?q=' + encodeURIComponent(q), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+          .then(function (r) { return r.json() })
+          .then(function (j) {
+            if (mine !== seq) return
+            var items = j.results || []
+            list.innerHTML = items.length ? items.map(function (it, i) {
+              return '<li><button type="button" class="linklike" data-pick="' + i + '"><strong>' + esc(it.ref) + '</strong> · ' + esc(it.guest_name) + (it.property ? ' · ' + esc(it.property) : '') + (it.check_in ? ' · ' + esc(it.check_in) : '') + '</button></li>'
+            }).join('') : '<li class="muted small">No booking found. Type the details below.</li>'
+            list.hidden = false
+            list.querySelectorAll('[data-pick]').forEach(function (b) { b.addEventListener('click', function () { fill(items[+b.getAttribute('data-pick')]) }) })
+          })
+          .catch(function () { list.hidden = true })
+      }, 250)
+    })
+  })
+})();

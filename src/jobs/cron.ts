@@ -4,6 +4,7 @@ import type { Env } from '../env'
 import { aiText } from '../lib/ai'
 import { all, enqueue, first, insertId, notifyStaff, run } from '../lib/db'
 import { expireHolds } from '../lib/bookings'
+import { expireLinks, reconcileStale } from '../lib/payment-links'
 import { fillTemplate } from '../lib/integrations'
 import { rateExpiryReminder } from '../lib/rate-expiry'
 import { autoSyncConnections } from '../lib/property-share'
@@ -22,6 +23,9 @@ export async function daily(env: Env): Promise<void> {
 
   // 1. Housekeeping (rules only).
   await expireHolds(env)
+  // Payment links: confirm payments whose webhook was missed, then close links past their date.
+  await reconcileStale(env, 100).catch(() => 0)
+  await expireLinks(env)
   await run(env, "UPDATE quotations SET status = 'expired', updated_at = ? WHERE archived_at IS NULL AND status IN ('sent','viewed','changes_requested') AND valid_till < ?", nowIso(), today)
   await run(env, "DELETE FROM blocked_dates WHERE quotation_id IN (SELECT id FROM quotations WHERE status IN ('expired','declined'))")
   await run(env, "UPDATE bookings SET status = 'completed', updated_at = ? WHERE status IN ('confirmed','checked_in') AND check_out < ?", nowIso(), today)
