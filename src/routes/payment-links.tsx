@@ -11,7 +11,7 @@ import { permissionsFor, rateLimit, requirePerm } from '../lib/auth'
 import { all, first, logActivity } from '../lib/db'
 import { getSettings } from '../lib/settings'
 import { fmtDate, fmtDateTime, int, isDate, money, nowIso, str, toCsv, todayIST } from '../lib/util'
-import { phonepeConfigured, phonepeEnv, webhookAuthorised, webhookConfigured, PhonePeError } from '../lib/phonepe'
+import { diagnoseOrderStatus, phonepeConfigured, phonepeEnv, webhookAuthorised, webhookConfigured, PhonePeError } from '../lib/phonepe'
 import {
   collectedFor, createLink, effectiveStatus, expireLinks, isTest, linkUrl, lookupBookings, payable, reconcileAttempt, reconcileLink, reconcileStale, sameMode,
   startPayment, STATUS_LABEL, VALIDITY_DAYS, type Attempt, type LinkStatus, type PaymentLink,
@@ -400,3 +400,44 @@ paymentLinkRoutes.get('/admin/payment-links/export', requirePerm('manage_payment
   await logActivity(c.env, c.get('user')!.id, 'export.payment_links', 'payment_link', null, { rows: rows.length })
   return new Response('﻿' + toCsv(rows), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="payment-collections-${todayIST()}.csv"` } })
 })
+
+// ---------- Admin: read-only PhonePe status diagnostic ----------
+paymentLinkRoutes.get('/admin/payment-links/diagnose', requirePerm('manage_payments'), async (c) => {
+  if (c.get('user')!.role !== 'admin') return c.text('Admin only.', 403)
+  const recent = await all<Attempt & { booking_ref: string }>(c.env,
+    'SELECT a.*, l.booking_ref FROM payment_link_attempts a JOIN payment_links l ON l.id = a.link_id WHERE a.mode = ? ORDER BY a.id DESC LIMIT 10', phonepeEnv(c.env))
+  const pick = str(c.req.query('order'), 64)
+  const attempt = pick ? recent.find((a) => a.merchant_order_id === pick) ?? await first<Attempt>(c.env, 'SELECT * FROM payment_link_attempts WHERE merchant_order_id = ?', pick) : null
+  let result: Awaited<ReturnType<typeof diagnoseOrderStatus>> | null = null
+  let err = ''
+  if (attempt) {
+    if (!phonepeConfigured(c.env)) err = 'PhonePe is not connected.'
+    else if (!(await rateLimit(c.env, `paylink-diagnose:${c.get('user')!.id}`, 10, 3600))) err = 'Too many diagnostics in the last hour.'
+    else {
+      result = await diagnoseOrderStatus(c.env, attempt.merchant_order_id, attempt.phonepe_order_id)
+      await logActivity(c.env, c.get('user')!.id, 'payment_link.diagnose', 'payment_link', attempt.link_id, { merchantOrderId: attempt.merchant_order_id, results: result.probes.map((p) => [p.label.slice(0, 2), p.status]) })
+    }
+  } else if (pick) err = 'Order not found.'
+  return page(c, { title: 'PhonePe diagnostic', area: 'admin', active: 'payment-collections' }, (
+    <div class="stack-lg">
+      <p><a href="/admin/payment-links">← Payment collections</a></p>
+      <h1>PhonePe status diagnostic</h1>
+      <p class="small muted">Asks PhonePe for one order's status in a few request formats and shows which PhonePe accepts. Read-only: it cannot create, change or refund a payment. Mode: <strong>{phonepeEnv(c.env) === 'production' ? 'live' : 'Test Mode (sandbox)'}</strong>.</p>
+      {err && <div class="flash flash-err">{err}</div>}
+      <form method="get" class="card stack">
+        <Field label="PhonePe order to check"><Select name="order" value={attempt?.merchant_order_id ?? recent[0]?.merchant_order_id ?? ''} options={recent.map((a) => [a.merchant_order_id, `${a.merchant_order_id} · ${a.booking_ref} · ${a.state} · ${fmtDateTime(a.created_at)}`] as [string, string])} /></Field>
+        <div><button class="btn">Run diagnostic</button></div>
+      </form>
+      {result && (
+        <section class="card stack">
+          <p>Sign-in: <strong>{result.signIn}</strong></p>
+          <Table head={['Request', 'HTTP status', 'PhonePe response (first 300 characters)']}>
+            {result.probes.map((p) => <tr><td class="small">{p.label}<div class="muted">{p.path}</div></td><td><strong>{p.status ?? '—'}</strong></td><td class="small" style="word-break:break-all">{p.body || '(empty)'}</td></tr>)}
+          </Table>
+          <p class="small muted">Send a screenshot of this table to the developer. 200 = accepted.</p>
+        </section>
+      )}
+    </div>
+  ))
+})
+

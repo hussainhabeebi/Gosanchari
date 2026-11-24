@@ -397,3 +397,27 @@ describe('a failed status check is shown to staff too', () => {
     expect(await (await f.req(`/staff/payment-links/${l.id}`, { cookie: f.sales.cookie })).text()).toContain('Order status: HTTP 404 NOT_FOUND')
   })
 })
+
+describe('admin PhonePe status diagnostic', () => {
+  it('is admin-only, read-only, and reports each request format without showing the token', async () => {
+    const f = await setup()
+    await f.create({})
+    const l = f.link()
+    await f.req(`/pay/${l.token}`, { method: 'POST', body: {} })
+    const [a] = f.attempts(l.id)
+    const payCalls = f.pp.calls.pay
+    expect((await f.req(`/admin/payment-links/diagnose?order=${a.merchant_order_id}`, { cookie: f.sales.cookie })).status).toBe(403)
+    const manager = await f.user('manager', 'diag-manager@example.test')
+    f.setPerms({ manager: { manage_payments: true } })
+    expect((await f.req(`/admin/payment-links/diagnose?order=${a.merchant_order_id}`, { cookie: manager.cookie })).status).toBe(403)
+    const html = await (await f.req(`/admin/payment-links/diagnose?order=${a.merchant_order_id}`, { cookie: f.admin.cookie })).text()
+    expect(html).toContain('Sign-in: <strong>OK</strong>')
+    expect(html).toContain('A. Current request')
+    expect(html).toContain(`/checkout/v2/order/${a.merchant_order_id}/status?details=false`)
+    expect((html.match(/<strong>200<\/strong>/g) ?? []).length).toBeGreaterThanOrEqual(6)
+    expect(html).not.toMatch(/tok-\d/)
+    expect(html).not.toContain('test-secret')
+    expect(f.pp.calls.pay).toBe(payCalls) // nothing created
+    expect(f.link().status).toBe('pending') // nothing changed
+  })
+})

@@ -135,3 +135,43 @@ export async function webhookAuthorised(env: Env, header: string | null | undefi
   const expected = await sha256Hex(`${env.PHONEPE_WEBHOOK_USERNAME}:${env.PHONEPE_WEBHOOK_PASSWORD}`)
   return timingSafeEqual(given, expected.toLowerCase())
 }
+
+export interface StatusProbe { label: string; path: string; status: number | null; body: string }
+
+/**
+ * Admin diagnostic: ask PhonePe for ONE order's status in a few request shapes and report which it accepts.
+ * Read-only (GET status calls only): it cannot create, change or refund a payment. Never returns the token or keys.
+ */
+export async function diagnoseOrderStatus(env: Env, merchantOrderId: string, phonepeOrderId: string | null): Promise<{ signIn: string; probes: StatusProbe[] }> {
+  let token: string
+  try {
+    token = await accessToken(env, true)
+  } catch (e) {
+    return { signIn: e instanceof Error ? e.message : 'sign-in failed', probes: [] }
+  }
+  const base = HOSTS[phonepeEnv(env)].base
+  const id = encodeURIComponent(merchantOrderId)
+  const auth = { Authorization: `O-Bearer ${token}` }
+  const variants: { label: string; path: string; headers: Record<string, string> }[] = [
+    { label: 'A. Current request (Content-Type JSON, ?details=false)', path: `/checkout/v2/order/${id}/status?details=false`, headers: { 'Content-Type': 'application/json', ...auth } },
+    { label: 'B. Without ?details', path: `/checkout/v2/order/${id}/status`, headers: { 'Content-Type': 'application/json', ...auth } },
+    { label: 'C. Accept JSON, no Content-Type', path: `/checkout/v2/order/${id}/status?details=false`, headers: { Accept: 'application/json', ...auth } },
+    { label: 'D. Accept JSON, no Content-Type, without ?details', path: `/checkout/v2/order/${id}/status`, headers: { Accept: 'application/json', ...auth } },
+    { label: 'E. ?details=true', path: `/checkout/v2/order/${id}/status?details=true`, headers: { 'Content-Type': 'application/json', ...auth } },
+    { label: 'F. Accept JSON + User-Agent, no Content-Type', path: `/checkout/v2/order/${id}/status?details=false`, headers: { Accept: 'application/json', 'User-Agent': 'GoSanchari/1.0', ...auth } },
+    ...(phonepeOrderId ? [{ label: "G. PhonePe's own order id in the path", path: `/checkout/v2/order/${encodeURIComponent(phonepeOrderId)}/status`, headers: { 'Content-Type': 'application/json', ...auth } }] : []),
+  ]
+  const probes: StatusProbe[] = []
+  for (const v of variants) {
+    try {
+      const res = await fetch(base + v.path, { method: 'GET', headers: v.headers, signal: AbortSignal.timeout(15_000) })
+      const text = (await res.text()).replace(/\s+/g, ' ').slice(0, 300)
+      probes.push({ label: v.label, path: v.path, status: res.status, body: text.replace(token, '[token]') })
+    } catch (e) {
+      probes.push({ label: v.label, path: v.path, status: null, body: e instanceof Error ? e.name : 'network error' })
+    }
+  }
+  console.log('PhonePe status diagnostic', JSON.stringify({ mode: phonepeEnv(env), merchantOrderId, results: probes.map((x) => [x.label.slice(0, 2), x.status]) }))
+  return { signIn: 'OK', probes }
+}
+
