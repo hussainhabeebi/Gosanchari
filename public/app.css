@@ -20,6 +20,15 @@
 .capacity-facts { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:.85rem; color:var(--ink, #1e293b); margin:6px 0 2px; }
 .capacity-facts > span { white-space:nowrap; }
 
+/* Payment links */
+.paylink-pending { background:#fff7e0; color:#8a5a00; } .paylink-failed { background:#fde8e8; color:#9b1c1c; }
+.paylink-paid { background:#e3f6ea; color:#14532d; } .paylink-test { background:#ede9fe; color:#5b21b6; font-weight:700; } .paylink-expired, .paylink-cancelled { background:#eef1f5; color:#475569; }
+.paylink-results { list-style:none; margin:6px 0 0; padding:0; border:1px solid var(--line, #e2e8f0); border-radius:10px; background:#fff; }
+.paylink-results li { padding:8px 12px; border-top:1px solid var(--line, #e2e8f0); } .paylink-results li:first-child { border-top:0; }
+.wrap.paylink-page { padding-left:16px; padding-right:16px; }
+.paylink-card { max-width:520px; margin:0 auto; text-align:center; }
+.paylink-card h1 { font-size:2.4rem; margin:4px 0; }
+
 /* Public blog */
 .wrap.blog-list-page, .wrap.blog-post-page { padding-left:16px; padding-right:16px; }
 .breadcrumbs { margin-bottom:12px; }

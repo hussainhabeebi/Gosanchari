@@ -49,6 +49,13 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string
   /** One-time code for /setup (creating the first admin). Set it in the dashboard, use it once, then delete it. */
   SETUP_CODE?: string
+  /** PhonePe payment links (Cloudflare secrets). PHONEPE_ENV: 'sandbox' (Test Mode) or 'production'. */
+  PHONEPE_ENV?: string
+  PHONEPE_CLIENT_ID?: string
+  PHONEPE_CLIENT_SECRET?: string
+  PHONEPE_CLIENT_VERSION?: string
+  PHONEPE_WEBHOOK_USERNAME?: string
+  PHONEPE_WEBHOOK_PASSWORD?: string
 }
 
 export interface SessionUser {
