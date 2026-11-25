@@ -433,3 +433,15 @@ describe('PhonePe refusals are reported in full', () => {
   })
 })
 
+
+describe('the guest payment page may hand the browser over to PhonePe', () => {
+  it("allows PhonePe in form-action on /pay/:token only", async () => {
+    const f = await setup()
+    await f.create({})
+    const l = f.link()
+    const pay = await f.req(`/pay/${l.token}`)
+    expect(pay.headers.get('content-security-policy')).toContain("form-action 'self' https://*.phonepe.com;")
+    const home = await f.req('/')
+    expect(home.headers.get('content-security-policy')).toContain("form-action 'self';")
+  })
+})

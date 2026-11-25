@@ -79,6 +79,13 @@ app.use('*', async (c, next) => {
   if (!c.req.path.startsWith('/app.') && !c.req.path.startsWith('/brand/')) await applyTaxonomy(c.env).catch(() => {})
   await next()
 })
+// The guest payment page's form is answered with a redirect to PhonePe's checkout, and browsers apply form-action to
+// that redirect too. Allow PhonePe there only (registered before the security headers so it adjusts them last).
+app.use('/pay/:token', async (c, next) => {
+  await next()
+  const csp = c.res.headers.get('Content-Security-Policy')
+  if (csp) c.res.headers.set('Content-Security-Policy', csp.replace("form-action 'self'", "form-action 'self' https://*.phonepe.com"))
+})
 app.use('*', (c, next) => (c.req.path === '/chat/ws' ? next() : security(c, next)))
 // Form posts must come from our own pages (webhooks use JSON and verify signatures).
 app.use('*', csrf())
