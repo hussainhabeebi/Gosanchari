@@ -85,6 +85,9 @@ app.use('/pay/:token', async (c, next) => {
   await next()
   const csp = c.res.headers.get('Content-Security-Policy')
   if (csp) c.res.headers.set('Content-Security-Policy', csp.replace("form-action 'self'", "form-action 'self' https://*.phonepe.com"))
+  // PhonePe blocks checkout (UPI QR/intent) unless the browser shows it came from our registered domain. This policy
+  // sends only the origin (https://gosanchari.com) to PhonePe, never the link's secret path.
+  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
 })
 app.use('*', (c, next) => (c.req.path === '/chat/ws' ? next() : security(c, next)))
 // Form posts must come from our own pages (webhooks use JSON and verify signatures).
