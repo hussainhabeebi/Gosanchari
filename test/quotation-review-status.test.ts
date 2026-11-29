@@ -311,4 +311,21 @@ describe('customer quotation Print and PDF presentation',()=>{
    expect(counts(f)).toEqual(financial);
   }finally{f.db.close()}
  });
+
+ it('lets Staff and Admin send an approved quotation to the guest, and blocks unapproved sends',async()=>{
+  for(const role of ['sales','admin']){
+   const f=fixture();try{
+    const draft=await(await f.as(1,role).request(f.url,{},f.env)).text();expect(draft).not.toContain('data-quote-send');
+    expect((await f.as(1,role).request(f.url+'/send?via=whatsapp',{method:'POST'},f.env)).headers.get('location')).toContain('Send+the+quotation+to+Approval+first');
+    expect(quote(f).status).toBe('draft');
+    await submit(f);await decide(f);
+    const approved=await(await f.as(1,role).request(f.url,{},f.env)).text();expect(approved).toContain('Send to guest on WhatsApp');expect(approved).toContain('Email to guest');
+    const res=await f.as(1,role).request(f.url+'/send?via=whatsapp',{method:'POST'},f.env);expect(res.headers.get('location')).toContain('Quote+sent+by+WhatsApp');
+    expect(quote(f).status).toBe('sent');expect(quote(f).sent_at).toBeTruthy();
+    const sent=await(await f.as(1,role).request(f.url,{},f.env)).text();expect(title(sent)).toContain('Quotation Approved');expect(sent).toContain('Resend on WhatsApp');expect(sent).toContain('/q/ice-token');
+    await f.as(1,role).request(f.url+'/send?via=email',{method:'POST'},f.env);
+    expect((f.db.prepare("SELECT count(*) n FROM tasks WHERE quotation_id=?").get(f.qid) as any).n).toBe(2); // approval task + one follow-up
+   }finally{f.db.close()}
+  }
+ });
 });

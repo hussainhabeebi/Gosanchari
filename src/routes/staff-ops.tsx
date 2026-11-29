@@ -484,6 +484,11 @@ opsRoutes.get('/staff/quotes/:id', requirePerm('manage_quotes'), async (c) => {
 
         <div class="row wrap-row sticky-actions quotation-primary-actions">
           {editable && <><button class="btn">{c.get('user')!.role==='admin' && q.status==='pending_approval' ? 'Save Admin edits' : 'Save to Draft'}</button><button class="btn btn-outline" formaction={`/staff/quotes/${q.id}/download`} formtarget="_blank">Download</button><button class="btn btn-outline" formaction={`/staff/quotes/${q.id}/request-approval`} disabled={q.status==='pending_approval'}>Send to Approval</button><span class="small muted">Download saves current edits as a draft. Quotation approval does not confirm a booking.</span></>}
+          {q.review_status==='approved' && ['draft', 'sent', 'viewed'].includes(q.status) && options.length > 0 && <>
+            <button class="btn" formaction={`/staff/quotes/${q.id}/send?via=whatsapp`} data-quote-send="whatsapp">{q.status === 'draft' ? 'Send to guest on WhatsApp' : 'Resend on WhatsApp'}</button>
+            <button class="btn btn-outline" formaction={`/staff/quotes/${q.id}/send?via=email`} data-quote-send="email">{q.status === 'draft' ? 'Email to guest' : 'Resend by email'}</button>
+            {q.status === 'draft' && <label class="check small"><input type="checkbox" name="hold" value="1" /> Hold rooms until valid date</label>}
+          </>}
           {q.review_status==='approved' && <a class="btn btn-outline" href={`/staff/quotes/${q.id}/print?download=1`} target="_blank">Download</a>}
           {!editable && q.review_status !== 'approved' && <a class="btn btn-outline" href={`https://wa.me/${(q.phone ?? '').replace(/\D/g, '')}?text=${encodeURIComponent(link)}`} target="_blank">Resend link on WhatsApp</a>}
           {!editable && q.status !== 'accepted' && <button class="btn btn-outline" formaction={`/staff/quotes/${q.id}/reopen`}>Edit (reopen)</button>}
@@ -752,10 +757,13 @@ opsRoutes.post('/staff/quotes/:id/reopen', requirePerm('manage_quotes'), async (
 
 opsRoutes.post('/staff/quotes/:id/send', requirePerm('manage_quotes'), async (c) => {
   const u = c.get('user')!
-  let q = await loadQuoteFor(c, int(c.req.param('id')))
+  const q = await loadQuoteFor(c, int(c.req.param('id')))
   if (!q) return c.notFound()
-  const f = await saveQuote(c, q)
-  q = (await first<QuotationRow>(c.env, 'SELECT * FROM quotations WHERE id = ?', q.id))!
+  // Only an Admin-approved quotation reaches the guest; approved details are frozen, so nothing is saved here.
+  if (q.review_status !== 'approved') return redirectMsg(c, `/staff/quotes/${q.id}`, { err: 'Send the quotation to Approval first. Only an approved quotation can be sent to the guest.' })
+  if (!['draft', 'sent', 'viewed'].includes(q.status)) return redirectMsg(c, `/staff/quotes/${q.id}`, { err: 'This quotation can no longer be sent.' })
+  const firstSend = q.status === 'draft'
+  const f = await form(c)
   const opts = await all<QuoteOptionRow & { staff_rate: number | null }>(c.env, 'SELECT o.* FROM quotation_options o WHERE o.quotation_id = ?', q.id)
   for (const o of opts) o.staff_rate = await optionStaffRate(c, o)
   if (!opts.length) return redirectMsg(c, `/staff/quotes/${q.id}`, { err: 'Add at least one option.' })
@@ -777,21 +785,23 @@ opsRoutes.post('/staff/quotes/:id/send', requirePerm('manage_quotes'), async (c)
     if (!q.email) return redirectMsg(c, `/staff/quotes/${q.id}`, { err: 'Add the guest email.' })
     await sendEmail(c.env, q.email, `Your quote from ${s.business.name}`, `<p style="white-space:pre-line">${text.replace(/</g, '&lt;')}</p><p><a href="${link}">Open your quote</a></p>`)
   }
-  await run(c.env, "UPDATE quotations SET status = 'sent', sent_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), q.id)
+  await run(c.env, "UPDATE quotations SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), q.id)
   if (q.enquiry_id) {
     await run(c.env, "INSERT INTO messages (enquiry_id, sender, user_id, channel, body) VALUES (?, 'staff', ?, ?, ?)", q.enquiry_id, u.id, via === 'whatsapp' ? 'whatsapp' : 'email', text)
     await run(c.env, "UPDATE enquiries SET status = 'quoted', waiting_on = 'guest', last_staff_reply_at = ?, first_response_at = COALESCE(first_response_at, ?), updated_at = ? WHERE id = ?", nowIso(), nowIso(), nowIso(), q.enquiry_id)
   }
-  if (f.hold && q.valid_till) {
+  if (firstSend && f.hold && q.valid_till) {
     const until = new Date(Date.parse(q.valid_till + 'T23:59:59+05:30')).toISOString()
     for (const o of opts) for (const line of roomLines(o)) for (const d of eachNight(o.check_in, o.check_out)) for (let k = 0; k < line.rooms_count; k++) {
       await run(c.env, 'INSERT INTO blocked_dates (property_id, room_id, date, reason, quotation_id, hold_until, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', o.property_id, line.room_id, d, `Hold for quote ${q.code}`, q.id, until, u.id)
     }
   }
   // Explainer is written once now and stored; follow-up is scheduled for tomorrow.
-  await enqueue(c.env, { type: 'quote_explainer', quotationId: q.id })
-  const taskId = await insertId(c.env, 'INSERT INTO tasks (assigned_to, enquiry_id, quotation_id, guest_name, phone, reason, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', u.id, q.enquiry_id, q.id, q.guest_name, q.phone, `Follow up on quote ${q.code}`, new Date(Date.now() + 24 * 3600_000).toISOString(), u.id)
-  await enqueue(c.env, { type: 'followup_draft', taskId })
+  if (firstSend) {
+    await enqueue(c.env, { type: 'quote_explainer', quotationId: q.id })
+    const taskId = await insertId(c.env, 'INSERT INTO tasks (assigned_to, enquiry_id, quotation_id, guest_name, phone, reason, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', u.id, q.enquiry_id, q.id, q.guest_name, q.phone, `Follow up on quote ${q.code}`, new Date(Date.now() + 24 * 3600_000).toISOString(), u.id)
+    await enqueue(c.env, { type: 'followup_draft', taskId })
+  }
   await logActivity(c.env, u.id, 'quote.sent', 'quotation', q.id, { via, total: opts.map((o) => o.total) })
   return redirectMsg(c, `/staff/quotes/${q.id}`, { ok: `Quote sent by ${via === 'whatsapp' ? 'WhatsApp' : 'email'}.` })
 })

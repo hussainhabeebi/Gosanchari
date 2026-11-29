@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
 import { quotationPrice } from '../src/lib/quotation-pricing'
 import { opsRoutes } from '../src/routes/staff-ops'
+import { adminRoutes } from '../src/routes/admin'
 import { publicRoutes } from '../src/routes/public'
 import * as integrations from '../src/lib/integrations'
 import { buildQuoteExplainer } from '../src/lib/assist'
@@ -53,7 +54,7 @@ function fixture(){
   const rid=Number(db.prepare("INSERT INTO rooms(property_id,name,base_rate,staff_rate,net_rate,capacity,base_guests,units,extra_adult_rate) VALUES(?,'GST room',3999,3250,1234,6,2,20,1000)").run(pid).lastInsertRowid)
   const qid=Number(db.prepare("INSERT INTO quotations(code,token,staff_id,guest_name,phone,email,valid_till) VALUES('GST-TEST','gst-token',1,'Guest','919999999999','guest@example.test','2030-12-31')").run().lastInsertRowid)
   const oid=Number(db.prepare("INSERT INTO quotation_options(quotation_id,property_id,room_id,check_in,check_out,adults,rooms_count,meal_plan,subtotal,taxes,total) VALUES(?,?,?,'2030-11-01','2030-11-02',2,1,'CP',3999,200,4199)").run(qid,pid,rid).lastInsertRowid)
-  const DB={prepare(sql:string){let args:any[]=[];const st={bind(...v:any[]){args=v;return st},async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)??null},async run(){const r=db.prepare(sql).run(...args);return {meta:{last_row_id:Number(r.lastInsertRowid)}}}};return st}}
+  const DB={prepare(sql:string){let args:any[]=[];const st={bind(...v:any[]){args=v;return st},async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)??null},async run(){const r=db.prepare(sql).run(...args);return {meta:{last_row_id:Number(r.lastInsertRowid)}}}};return st},async batch(statements:any[]){db.exec('BEGIN');try{const results=[];for(const st of statements)results.push(await st.all());db.exec('COMMIT');return results}catch(error){db.exec('ROLLBACK');throw error}}}
   const put=vi.fn(async()=>{}),env:any={DB,KV:{async get(){return null},async put(){},async delete(){}},JOBS:{async send(){}},MEDIA:{put},SITE_URL:'http://localhost',ENVIRONMENT:'development'}
   const app=new Hono<any>().use('*',async(c,next)=>{c.set('user',{id:1,name:'Sales',role:'sales',language:'en'});await next()}).route('/',opsRoutes)
   const publicApp=new Hono<any>().use('*',async(c,next)=>{c.set('user',null);await next()}).route('/',publicRoutes)
@@ -110,7 +111,10 @@ describe('quotation persistence and outputs',()=>{
   it.each([['whatsapp',true],['whatsapp',false],['email',true],['email',false]] as const)('save/send %s with GST %s includes explicit tax state; approval cannot bypass the floor',async(via,gst)=>{
     const f=fixture(),wa=vi.spyOn(integrations,'sendWhatsApp').mockResolvedValue({ok:true}),email=vi.spyOn(integrations,'sendEmail').mockResolvedValue(true)
     try{
-      const response=await f.app.request(f.url+'/send?via='+via,{method:'POST',body:f.form('749',gst)},f.env);expect(response.headers.get('location')).not.toContain('err=')
+      expect((await f.app.request(f.url+'/send?via='+via,{method:'POST',body:f.form('749',gst)},f.env)).headers.get('location')).toContain('Send+the+quotation+to+Approval+first')
+      await f.app.request(f.url+'/request-approval',{method:'POST',body:f.form('749',gst)},f.env);expect(f.quote().status).toBe('pending_approval')
+      await new Hono<any>().use('*',async(c,next)=>{c.set('user',{id:1,name:'Admin',role:'admin',language:'en'});await next()}).route('/',adminRoutes).request('http://localhost/admin/quotes/'+f.quote().id+'/approve',{method:'POST',body:new URLSearchParams({reviewed_at:f.quote().updated_at})},f.env)
+      const response=await f.app.request(f.url+'/send?via='+via,{method:'POST',body:new URLSearchParams()},f.env);expect(response.headers.get('location')).not.toContain('err=')
       expect(f.quote().status).toBe('sent');expect(f.quote().apply_gst).toBe(gst?1:0)
       const text=via==='whatsapp'?wa.mock.calls.at(-1)![2]:email.mock.calls.at(-1)![3];expect(text).toContain(gst?'GST: ₹238':'GST not applied: ₹0');expect(text).not.toContain('1234')
       f.db.prepare('UPDATE quotation_options SET discount=1000,discount_approved_by=1 WHERE id=?').run(f.oid)
