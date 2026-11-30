@@ -6,6 +6,7 @@ import { all, first, run } from '../lib/db'
 import { loadQuoteFor } from './staff-ops'
 import { roomLines, roomNames, roomsLabel } from '../lib/quote-rooms'
 import { voucherHtml, type VoucherData } from '../lib/vouchers'
+import { sendVoucherToGuest } from '../lib/journey'
 import { FACILITIES, MEAL_PLANS } from '../lib/search'
 import { fmtDate, int, isDate, money, nightsBetween, nowIso, parseJson, randomToken, refCode, str } from '../lib/util'
 import { page } from '../views/layout'
@@ -100,7 +101,7 @@ confirmationRoutes.get('/staff/confirmation-requests/:id',requireStaff,async c=>
  c.header('Cache-Control','private, no-store')
  const d=parseJson<Details>(r.details,{} as Details), history=await all<{status:string;remarks:string;created_at:string;name:string}>(c.env,'SELECT a.*,u.name FROM quotation_confirmation_audit a JOIN users u ON u.id=a.actor_id WHERE request_id=? ORDER BY a.id',r.id)
  return page(c,{title:r.code,area:c.get('user')!.role==='admin'?'admin':'staff',active:'confirmation-requests'},<div class="stack"><h1>{r.code} · {r.status.toUpperCase()}</h1><section class="card stack"><h2>{d.resort_name}</h2><p>{d.location} · Resort contact: {d.resort_phone}</p><p>{d.guest_name} · {d.guest_phone} · {d.adults} adults · {d.children} kids · Ages: {d.kids_ages||'No kids'}</p><p>{d.rooms} · {d.check_in} → {d.check_out} · {d.meal_plan}</p><p>Total Room Rent (after discount): {money(d.room_rent)} · Total Amount: {money(d.total)} · Advance reported by staff: {money(d.reported_advance ?? d.paid)} · Advance Received: {money(d.paid)} ({r.status==='approved'?'verified by Admin':'not yet verified'}) · Balance Payable: {money(d.balance)}</p><p>Balance amount to be paid at the hotel at check-in time.</p><p>Payment date: {d.payment_details?.date||'Not recorded in this historical request'} · Payment method: {d.payment_details?.method||'Not recorded'} · Transaction reference: {d.payment_details?.reference||'Not supplied'}</p><p>Saved subtotal: {money(d.subtotal)} · Discount: {money(d.discount)} · Extras: {money(d.extras)} · GST: {money(d.gst)}</p><p>Amenities: {d.amenities.join(' · ')||'Not supplied'}</p>{d.staff_remarks&&<p>Staff remarks: {d.staff_remarks}</p>}{r.admin_remarks&&<p>Admin remarks: {r.admin_remarks}</p>}
- {r.status==='approved'?<><p>Advance and resort availability explicitly verified by Admin on {r.decided_at}. This is not an independent payment-gateway verification.</p><a class="btn" href={`/staff/confirmation-requests/${r.id}/print`} target="_blank">Open approved voucher / Download PDF</a><p class="small">Download the PDF, then share the file using your device.</p></>:<p>No official confirmed voucher is available.</p>}</section>
+ {r.status==='approved'?<><p>Advance and resort availability explicitly verified by Admin on {r.decided_at}. This is not an independent payment-gateway verification.</p><a class="btn" href={`/staff/confirmation-requests/${r.id}/print`} target="_blank">Open approved voucher / Download PDF</a><form method="post" action={`/staff/confirmation-requests/${r.id}/send-guest`} class="inline"><button class="btn btn-outline">Send voucher PDF to guest on WhatsApp</button></form><p class="small">Download the PDF, then share the file using your device.</p></>:<p>No official confirmed voucher is available.</p>}</section>
  {c.get('user')!.role==='admin'&&r.status==='pending'&&<section class="card stack"><h2>Edit pending confirmation details</h2><p class="small muted">Stay categories, dates and saved amounts come from the quotation. Correct those in the quotation and submit a new request if they need changing; this editor never reprices a stay.</p><form method="post" action={`/admin/booking-approvals/${r.id}/edit`} class="stack" data-confirmation-edit data-confirmation-payment><input type="hidden" name="revision" value={r.revision}/><div class="grid grid-2">
  <Field label="Guest Name"><input name="guest_name" value={d.guest_name} required maxlength={120}/></Field><Field label="Guest Contact Number"><input name="guest_phone" value={d.guest_phone} required maxlength={60}/></Field>
  <Field label="Resort Name"><input name="resort_name" value={d.resort_name} required maxlength={200}/></Field><Field label="Resort Contact Number"><input name="resort_phone" value={d.resort_phone} required maxlength={100}/></Field>
@@ -145,7 +146,20 @@ confirmationRoutes.post('/admin/booking-approvals/:id/decision',requireStaff,adm
    : ''
  const sourceBinds=sourceGuard?[details.quotation_version!,details.reported_advance??0,details.payment_details?.date??'',details.payment_details?.method??'',details.payment_details?.reference??'']:[]
  const result=await c.env.DB.prepare("UPDATE quotation_confirmation_requests SET status=?,admin_remarks=?,payment_verified=?,availability_verified=?,decided_by=?,decided_at=? WHERE id=? AND status='pending' AND revision=? AND (?!='approved' OR NOT EXISTS(SELECT 1 FROM quotation_confirmation_requests other WHERE other.quotation_id=quotation_confirmation_requests.quotation_id AND other.status='approved'))"+sourceGuard+" RETURNING id").bind(f.decision,str(f.remarks,1000),f.decision==='approved'?1:0,f.decision==='approved'?1:0,c.get('user')!.id,nowIso(),id,int(f.revision),f.decision,...sourceBinds).first()
+ if(result&&f.decision==='approved'){
+  // The guest gets the approved "Booking Confirmed" voucher PDF on WhatsApp straight away.
+  const sent=await sendVoucherToGuest(c.env,'quote',r.id,r.code,parseJson<Details>(r.details,{} as Details))
+  return redirectMsg(c,back,{ok:`Decision recorded.${sent?' The voucher PDF was sent to the guest on WhatsApp.':''} The requester can view the result in their account.`})
+ }
  return redirectMsg(c,back,result?{ok:'Decision recorded. The requester can view the result in their account.'}:{err:'The request changed or was decided. Reload and review the saved details before approving.'})
+})
+confirmationRoutes.post('/staff/confirmation-requests/:id/send-guest',requireStaff,async c=>{
+ const r=await first<RequestRow>(c.env,'SELECT * FROM quotation_confirmation_requests WHERE id=?',int(c.req.param('id')))
+ if(!r||!allowed(c,r))return c.notFound()
+ const back=`/staff/confirmation-requests/${r.id}`
+ if(r.status!=='approved')return redirectMsg(c,back,{err:'Only an approved voucher can be sent to the guest.'})
+ const ok=await sendVoucherToGuest(c.env,'quote',r.id,r.code,parseJson<Details>(r.details,{} as Details))
+ return redirectMsg(c,back,ok?{ok:'Voucher PDF sent to the guest on WhatsApp.'}:{err:'The request has no guest phone number.'})
 })
 confirmationRoutes.get('/staff/confirmation-requests/:id/print',requireStaff,async c=>{
  const r=await first<RequestRow>(c.env,'SELECT * FROM quotation_confirmation_requests WHERE id=?',int(c.req.param('id')))

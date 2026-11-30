@@ -54,6 +54,7 @@ export interface PropertyRow {
   updated_at: string
   stay_type: string | null
   map_url: string | null
+  review_link?: string | null
   star_category: number | null
   built_year: number | null
   themes: string

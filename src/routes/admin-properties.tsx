@@ -255,6 +255,7 @@ function propertyForm(
           <h2>{num('location')}. Location</h2>
           <Field label="Complete address"><textarea name="address" rows={2}>{p.address ?? ''}</textarea></Field>
           <Field label="Google Maps link" hint="Paste the share link from Google Maps — the map pin is filled in automatically."><input name="map_url" id="map-url" value={p.map_url ?? ''} placeholder="https://maps.app.goo.gl/… or https://www.google.com/maps/@10.08,77.05,15z" /></Field>
+          <Field label="Google review link" hint="Sent to guests on WhatsApp after check-out, asking them to review this property. In Google Maps: open the property → Reviews → Write a review → Share, and paste that link."><input name="review_link" type="url" value={p.review_link ?? ''} placeholder="https://g.page/r/…/review" /></Field>
           <div class="row">
             <Field label="Latitude"><input name="lat" id="lat" value={p.lat ?? ''} inputmode="decimal" /></Field>
             <Field label="Longitude"><input name="lng" id="lng" value={p.lng ?? ''} inputmode="decimal" /></Field>
@@ -655,6 +656,7 @@ function propertyValues(f: Form, withContact: boolean, withNet: boolean, before?
   return {
     name: str(f.name, 100), stay_type: st, type: legacyType(st), destination: str(f.destination, 60),
     address: str(f.address, 500) || null, map_url: str(f.map_url, 500) || null, lat, lng,
+    review_link: /^https?:\/\//i.test(str(f.review_link)) ? str(f.review_link, 500) : null,
     star_category: star >= 1 && star <= 5 ? star : null, built_year: year > 1800 && year < 2100 ? year : null,
     themes: JSON.stringify(pick('themes').filter((x) => x in THEMES)),
     how_to_reach: str(f.how_to_reach, 2000), good_to_know: str(f.good_to_know, 1500),

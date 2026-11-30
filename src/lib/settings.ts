@@ -36,6 +36,11 @@ export const AI_FEATURES = {
 } as const
 export type AiFeature = keyof typeof AI_FEATURES
 
+/** Automatic messages to guests and resorts (see src/lib/journey.ts). */
+export const JOURNEY_KINDS = ['availability_check', 'voucher_guest', 'checkin_day', 'stay_check', 'review_request'] as const
+export type JourneyKind = (typeof JOURNEY_KINDS)[number]
+export type NotifyEvent = 'new_enquiry' | 'booking' | 'quote_accepted' | 'refund_request' | 'low_review' | 'daily_summary' | 'rate_expiry' | 'voucher_request' | 'availability_check'
+
 export interface Settings {
   business: {
     name: string
@@ -56,10 +61,13 @@ export interface Settings {
     hold_minutes: number // how long an unconfirmed (pending) booking keeps its rooms
     quote_validity_days: number
   }
-  whatsapp_templates: Record<'confirmation' | 'reminder' | 'quote' | 'followup' | 'otp' | 'checkin', string>
+  whatsapp_templates: Record<'confirmation' | 'reminder' | 'quote' | 'followup' | 'otp' | 'checkin' | JourneyKind, string>
+  /** Meta-approved WhatsApp template name per automatic message (optional). Needed when the guest/resort has not
+   *  messaged us in the last 24 hours; without a name the plain text above is sent. */
+  whatsapp_meta_templates: Partial<Record<JourneyKind, string>>
   owner_whatsapp: string
   email: { from: string; reply_to: string }
-  notifications: Record<'new_enquiry' | 'booking' | 'quote_accepted' | 'refund_request' | 'low_review' | 'daily_summary' | 'rate_expiry' | 'voucher_request', Role[]>
+  notifications: Record<NotifyEvent, Role[]>
   ai: {
     features: Record<AiFeature, boolean>
     assistant_welcome: string
@@ -98,7 +106,13 @@ export const DEFAULT_SETTINGS: Settings = {
     quote: 'Hi {name}, here is your quote from Go Sanchari: {link} (valid till {valid}).',
     followup: 'Hi {name}, just checking if you had a chance to look at the quote for {property}. Happy to help!',
     otp: 'Your Go Sanchari login code is {code}. It expires in 10 minutes.',
+    availability_check: 'Hello {property} team, this is Go Sanchari. Please confirm room availability:\n\nRef: {code}\nCheck-in: {checkin}\nCheck-out: {checkout} ({nights} nights)\nAdults: {adults}\nKids: {kids}{kids_ages}\nRooms: {rooms}\nRemarks: {remarks}\n\nPlease reply with availability and rates. Thank you! – {staff}, Go Sanchari',
+    voucher_guest: 'Hi {name}, your booking at {property} ({dates}) is CONFIRMED. Your booking confirmation voucher (PDF) is attached. View online: {link} – Go Sanchari',
+    checkin_day: 'Good morning {name}! Today is your check-in at {property}. Check-in from {time}. Location: {map}. Resort contact: {contact}. Have a wonderful stay! – Go Sanchari',
+    stay_check: 'Hi {name}, hope you have settled in well at {property}. Is the room okay and is everything fine with your stay? Just reply here if you need anything – we are happy to help. – Go Sanchari',
+    review_request: 'Hi {name}, thank you for staying at {property} with Go Sanchari! We hope everything was good. Could you spare a minute to share your experience? Review link: {link}',
   },
+  whatsapp_meta_templates: {},
   owner_whatsapp: '',
   email: { from: 'Go Sanchari <hello@gosanchari.com>', reply_to: 'hello@gosanchari.com' },
   notifications: {
@@ -110,6 +124,7 @@ export const DEFAULT_SETTINGS: Settings = {
     daily_summary: ['admin'],
     rate_expiry: ['admin'],
     voucher_request: ['admin'],
+    availability_check: ['admin'],
   },
   ai: {
     features: Object.fromEntries(Object.keys(AI_FEATURES).map((k) => [k, true])) as Record<AiFeature, boolean>,

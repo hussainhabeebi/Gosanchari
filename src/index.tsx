@@ -26,6 +26,7 @@ import { adminRoutes } from './routes/admin'
 import { contactRoutes } from './routes/admin-contacts'
 import { confirmationRoutes } from './routes/confirmation-requests'
 import { voucherRoutes } from './routes/vouchers'
+import { availabilityCheckRoutes } from './routes/availability-checks'
 import { propertyEditorRoutes } from './routes/admin-properties'
 import { wizardRoutes } from './routes/admin-wizard'
 import { admin2Routes } from './routes/admin2'
@@ -133,6 +134,7 @@ app.route('/', adminRoutes)
 app.route('/', contactRoutes)
 app.route('/', confirmationRoutes)
 app.route('/', voucherRoutes)
+app.route('/', availabilityCheckRoutes)
 app.route('/', admin2Routes)
 app.route('/', integrationRoutes)
 app.route('/', publicRoutes)

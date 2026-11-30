@@ -4,6 +4,7 @@ import type { Env } from '../env'
 import { aiText } from '../lib/ai'
 import { all, enqueue, first, insertId, notifyStaff, run } from '../lib/db'
 import { expireHolds } from '../lib/bookings'
+import { eveningJourney, morningJourney } from '../lib/journey'
 import { expireLinks, reconcileStale } from '../lib/payment-links'
 import { fillTemplate } from '../lib/integrations'
 import { rateExpiryReminder } from '../lib/rate-expiry'
@@ -13,7 +14,15 @@ import { fmtDate, moneyShort, nowIso, todayIST } from '../lib/util'
 
 export async function handleScheduled(controller: ScheduledController, env: Env): Promise<void> {
   if (controller.cron === '30 2 * * 1') return weekly(env)
+  if (controller.cron === EVENING_CRON) return evening(env)
   return daily(env)
+}
+
+/** 13:30 UTC = 19:00 IST: evening "is the room / stay okay?" check and review links after check-out. */
+export const EVENING_CRON = '30 13 * * *'
+
+export async function evening(env: Env): Promise<void> {
+  await eveningJourney(env, todayIST())
 }
 
 export async function daily(env: Env): Promise<void> {
@@ -44,13 +53,9 @@ export async function daily(env: Env): Promise<void> {
     await run(env, 'UPDATE bookings SET reminder_sent_at = ? WHERE id = ?', nowIso(), b.id)
   }
 
-  // 3. Ask yesterday's leavers for a review.
-  const left = await all<{ id: number; guest_name: string; guest_phone: string; property_name: string }>(
-    env,
-    "SELECT b.id, b.guest_name, b.guest_phone, p.name AS property_name FROM bookings b JOIN properties p ON p.id = b.property_id WHERE b.check_out = ? AND b.status IN ('completed','checked_in','confirmed') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.booking_id = b.id)",
-    todayIST(-1),
-  )
-  for (const b of left) await enqueue(env, { type: 'whatsapp', to: b.guest_phone, text: `Hi ${b.guest_name}, hope you enjoyed ${b.property_name}! Could you leave a quick review? ${env.SITE_URL}/my/review/${b.id}` })
+  // 3. Check-in day: good-morning reminder to every guest arriving today (bookings and approved confirmations).
+  //    (The evening stay check and the review link after check-out go out from the 19:00 run.)
+  await morningJourney(env, today)
 
   // 4. Review summaries — only for properties with new approved reviews since the last summary.
   const props = await all<{ id: number }>(

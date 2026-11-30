@@ -234,6 +234,19 @@ function gsPublicComparisonRate(value) {
     return fetch(url, { method: 'POST', body: body, headers: { Accept: 'application/json' }, credentials: 'same-origin' }).then(function (r) { return r.json() })
   }
 
+  // Availability check: show only the chosen property's room categories.
+  $$('[data-property-rooms]').forEach(function (sel) {
+    function update() {
+      $$('[data-rooms-for]').forEach(function (b) {
+        var on = b.getAttribute('data-rooms-for') === sel.value
+        b.hidden = !on
+        $$('input', b).forEach(function (i) { i.disabled = !on })
+      })
+    }
+    sel.addEventListener('change', update)
+    update()
+  })
+
   // Auto-submit selects
   $$('select.autosubmit').forEach(function (s) { s.addEventListener('change', function () { s.form && s.form.submit() }) })
   // Print buttons (CSP blocks inline handlers)

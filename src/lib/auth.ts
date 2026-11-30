@@ -5,6 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import type { AppEnv, Env, SessionUser } from '../env'
 import { isStaff, resolvePermissions, type PermissionKey, type Permissions, type Role } from './permissions'
 import { getSettings } from './settings'
+import { sendEmail } from './integrations'
 import { randomToken, timingSafeEqual, sha256Hex } from './util'
 
 const COOKIE = 'gs_session'
@@ -36,6 +37,13 @@ export async function verifyPassword(password: string, stored: string | null): P
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: Number(iter) }, key, 256)
   return timingSafeEqual(b64(new Uint8Array(bits)), hash)
+}
+
+/** Email a one-hour password reset link. Used by "Forgot password" and by staff on a guest's profile. */
+export async function sendPasswordResetEmail(env: Env, userId: number, email: string): Promise<boolean> {
+  const token = randomToken(32)
+  await env.KV.put(`reset:${await sha256Hex(token)}`, String(userId), { expirationTtl: 3600 })
+  return sendEmail(env, email, 'Reset your Go Sanchari password', `<p>Click to set a new password (valid for 1 hour):</p><p><a href="${env.SITE_URL}/reset/${token}">Reset password</a></p><p>If you did not ask for this, you can ignore this email.</p>`)
 }
 
 // ---- Sessions ----

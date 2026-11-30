@@ -1300,7 +1300,7 @@ opsRoutes.get('/staff/bookings/:id', requirePerm('manage_bookings'), async (c) =
               <p class="small">
                 Voucher <a href={`/vouchers/${voucher.id}`} target="_blank">{voucher.code}</a> <Pill s={voucher.status} />
                 {voucher.status === 'pending' && ' — waiting for admin approval.'}
-                {voucher.status === 'approved' && <> — approved{voucher.decider ? ` by ${voucher.decider}` : ''} {fmtDateTime(voucher.decided_at)}. <a class="btn btn-sm" href={`/vouchers/${voucher.id}`} target="_blank">Open “Booking Confirmed” voucher</a></>}
+                {voucher.status === 'approved' && <> — approved{voucher.decider ? ` by ${voucher.decider}` : ''} {fmtDateTime(voucher.decided_at)}. <a class="btn btn-sm" href={`/vouchers/${voucher.id}`} target="_blank">Open “Booking Confirmed” voucher</a> <form method="post" action={`/vouchers/${voucher.id}/send-guest`} class="inline"><button class="btn btn-sm btn-outline">Resend PDF to guest on WhatsApp</button></form></>}
                 {voucher.status === 'rejected' && <span class="error"> — sent back: {voucher.reject_reason}</span>}
               </p>
             )}
