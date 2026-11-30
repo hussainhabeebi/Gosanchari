@@ -140,7 +140,7 @@ async function pendingVoucher(c: Context<AppEnv>) {
 async function tellRequester(c: Context<AppEnv>, userId: number | null, text: string) {
   if (!userId) return
   const u = await first<{ phone: string | null; notify_settings: string }>(c.env, 'SELECT phone, notify_settings FROM users WHERE id = ? AND active = 1', userId)
-  if (u?.phone && parseJson<Record<string, boolean>>(u.notify_settings, {}).voucher_request !== false) await enqueue(c.env, { type: 'whatsapp', to: u.phone, text })
+  if (u?.phone && parseJson<Record<string, boolean>>(u.notify_settings, {}).voucher_request !== false) await enqueue(c.env, { type: 'whatsapp', to: u.phone, text, audience: 'staff' })
 }
 
 voucherRoutes.post('/admin/vouchers/:id/approve', requirePerm('approve_vouchers'), async (c) => {

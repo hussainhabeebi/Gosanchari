@@ -5,6 +5,7 @@ import { aiText } from '../lib/ai'
 import { all, enqueue, first, insertId, notifyStaff, run } from '../lib/db'
 import { expireHolds } from '../lib/bookings'
 import { eveningJourney, morningJourney } from '../lib/journey'
+import { refreshTemplateStatus } from '../lib/whatsapp'
 import { expireLinks, reconcileStale } from '../lib/payment-links'
 import { fillTemplate } from '../lib/integrations'
 import { rateExpiryReminder } from '../lib/rate-expiry'
@@ -56,6 +57,7 @@ export async function daily(env: Env): Promise<void> {
   // 3. Check-in day: good-morning reminder to every guest arriving today (bookings and approved confirmations).
   //    (The evening stay check and the review link after check-out go out from the 19:00 run.)
   await morningJourney(env, today)
+  await refreshTemplateStatus(env).catch(() => false)
 
   // 4. Review summaries — only for properties with new approved reviews since the last summary.
   const props = await all<{ id: number }>(
@@ -116,7 +118,7 @@ export async function dailySummary(env: Env): Promise<string> {
   const numbers = facts.match(/\d+(?:\.\d+)?/g) ?? []
   const body = phrased && numbers.every((n) => phrased.includes(n)) ? phrased : facts
   await run(env, "INSERT INTO insights (kind, period, body, data) VALUES ('daily_summary', ?, ?, ?)", y, body, JSON.stringify(k ?? {}))
-  if (s.owner_whatsapp) await enqueue(env, { type: 'whatsapp', to: s.owner_whatsapp, text: body })
+  if (s.owner_whatsapp) await enqueue(env, { type: 'whatsapp', to: s.owner_whatsapp, text: body, audience: 'staff' })
   await notifyStaff(env, 'daily_summary', body)
   return body
 }

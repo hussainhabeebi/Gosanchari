@@ -39,6 +39,22 @@ export type AiFeature = keyof typeof AI_FEATURES
 /** Automatic messages to guests and resorts (see src/lib/journey.ts). */
 export const JOURNEY_KINDS = ['availability_check', 'voucher_guest', 'checkin_day', 'stay_check', 'review_request'] as const
 export type JourneyKind = (typeof JOURNEY_KINDS)[number]
+/** Messages that can have an automatically created Meta template. */
+export type WaTemplateKind = JourneyKind | 'staff_alert' | 'otp'
+export interface WaTemplateInfo {
+  name: string
+  /** PENDING, APPROVED, REJECTED, PAUSED, DISABLED, or ERROR when Meta refused to create it. */
+  status: string
+  category?: string
+  /** Our {placeholders}, in the order of the template's {{1}}, {{2}}… */
+  params: string[]
+  /** Template has a Document header (the voucher PDF). */
+  document: boolean
+  /** Short hash of the text the template was made from, so a changed text gets a new template. */
+  hash: string
+  reason?: string
+  created_at: string
+}
 export type NotifyEvent = 'new_enquiry' | 'booking' | 'quote_accepted' | 'refund_request' | 'low_review' | 'daily_summary' | 'rate_expiry' | 'voucher_request' | 'availability_check'
 
 export interface Settings {
@@ -61,7 +77,11 @@ export interface Settings {
     hold_minutes: number // how long an unconfirmed (pending) booking keeps its rooms
     quote_validity_days: number
   }
-  whatsapp_templates: Record<'confirmation' | 'reminder' | 'quote' | 'followup' | 'otp' | 'checkin' | JourneyKind, string>
+  whatsapp_templates: Record<'confirmation' | 'reminder' | 'quote' | 'followup' | 'otp' | 'checkin' | 'staff_alert' | JourneyKind, string>
+  /** Templates created in Meta from Admin → WhatsApp, with their approval status. */
+  wa_templates: Partial<Record<WaTemplateKind, WaTemplateInfo>>
+  /** On/off switch per automatic guest message (all on by default). */
+  journey_enabled: Partial<Record<JourneyKind, boolean>>
   /** Meta-approved WhatsApp template name per automatic message (optional). Needed when the guest/resort has not
    *  messaged us in the last 24 hours; without a name the plain text above is sent. */
   whatsapp_meta_templates: Partial<Record<JourneyKind, string>>
@@ -106,13 +126,16 @@ export const DEFAULT_SETTINGS: Settings = {
     quote: 'Hi {name}, here is your quote from Go Sanchari: {link} (valid till {valid}).',
     followup: 'Hi {name}, just checking if you had a chance to look at the quote for {property}. Happy to help!',
     otp: 'Your Go Sanchari login code is {code}. It expires in 10 minutes.',
-    availability_check: 'Hello {property} team, this is Go Sanchari. Please confirm room availability:\n\nRef: {code}\nCheck-in: {checkin}\nCheck-out: {checkout} ({nights} nights)\nAdults: {adults}\nKids: {kids}{kids_ages}\nRooms: {rooms}\nRemarks: {remarks}\n\nPlease reply with availability and rates. Thank you! – {staff}, Go Sanchari',
+    availability_check: 'Hello {property} team, this is Go Sanchari. Please confirm room availability:\n\nRef: {code}\nCheck-in: {checkin}\nCheck-out: {checkout} ({nights} nights)\nAdults: {adults}\nKids: {kids} (age: {kids_ages})\nRooms: {rooms}\nRemarks: {remarks}\n\nPlease reply with availability and rates. Thank you! – {staff}, Go Sanchari',
+    staff_alert: 'Go Sanchari team update:\n\n{text}\n\nOpen the portal for details.',
     voucher_guest: 'Hi {name}, your booking at {property} ({dates}) is CONFIRMED. Your booking confirmation voucher (PDF) is attached. View online: {link} – Go Sanchari',
     checkin_day: 'Good morning {name}! Today is your check-in at {property}. Check-in from {time}. Location: {map}. Resort contact: {contact}. Have a wonderful stay! – Go Sanchari',
     stay_check: 'Hi {name}, hope you have settled in well at {property}. Is the room okay and is everything fine with your stay? Just reply here if you need anything – we are happy to help. – Go Sanchari',
     review_request: 'Hi {name}, thank you for staying at {property} with Go Sanchari! We hope everything was good. Could you spare a minute to share your experience? Review link: {link}',
   },
   whatsapp_meta_templates: {},
+  wa_templates: {},
+  journey_enabled: {},
   owner_whatsapp: '',
   email: { from: 'Go Sanchari <hello@gosanchari.com>', reply_to: 'hello@gosanchari.com' },
   notifications: {
@@ -163,12 +186,19 @@ function deepMerge<T>(base: T, over: unknown): T {
 
 export async function getSettings(env: Env): Promise<Settings> {
   const cached = await env.KV.get(CACHE_KEY, 'json').catch(() => null)
-  if (cached) return deepMerge(DEFAULT_SETTINGS, cached)
+  if (cached) return upgrade(deepMerge(DEFAULT_SETTINGS, cached))
   const rows = await env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>()
   const stored: Record<string, unknown> = {}
   for (const r of rows.results) stored[r.key] = parseJson(r.value, null)
   await env.KV.put(CACHE_KEY, JSON.stringify(stored), { expirationTtl: 300 }).catch(() => {})
-  return deepMerge(DEFAULT_SETTINGS, stored)
+  return upgrade(deepMerge(DEFAULT_SETTINGS, stored))
+}
+
+/** Older saved texts: "{kids}{kids_ages}" put two variables side by side, which Meta templates do not allow. */
+function upgrade(s: Settings): Settings {
+  const t = s.whatsapp_templates.availability_check
+  if (t?.includes('{kids}{kids_ages}')) s.whatsapp_templates = { ...s.whatsapp_templates, availability_check: t.replace('{kids}{kids_ages}', '{kids} (age: {kids_ages})') }
+  return s
 }
 
 export async function saveSetting(env: Env, key: keyof Settings, value: unknown): Promise<void> {

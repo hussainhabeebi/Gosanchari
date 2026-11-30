@@ -27,6 +27,7 @@ import { contactRoutes } from './routes/admin-contacts'
 import { confirmationRoutes } from './routes/confirmation-requests'
 import { voucherRoutes } from './routes/vouchers'
 import { availabilityCheckRoutes } from './routes/availability-checks'
+import { whatsappAdminRoutes } from './routes/admin-whatsapp'
 import { propertyEditorRoutes } from './routes/admin-properties'
 import { wizardRoutes } from './routes/admin-wizard'
 import { admin2Routes } from './routes/admin2'
@@ -135,6 +136,7 @@ app.route('/', contactRoutes)
 app.route('/', confirmationRoutes)
 app.route('/', voucherRoutes)
 app.route('/', availabilityCheckRoutes)
+app.route('/', whatsappAdminRoutes)
 app.route('/', admin2Routes)
 app.route('/', integrationRoutes)
 app.route('/', publicRoutes)

@@ -152,7 +152,7 @@ export async function notifyStaff(env: Env, event: NotifyEvent, text: string) {
   )
   for (const u of staff) {
     const prefs = parseJson<Record<string, boolean>>(u.notify_settings, {})
-    if (u.phone && prefs[event] !== false) await enqueue(env, { type: 'whatsapp', to: u.phone, text })
+    if (u.phone && prefs[event] !== false) await enqueue(env, { type: 'whatsapp', to: u.phone, text, audience: 'staff' })
   }
 }
 
