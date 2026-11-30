@@ -1,3 +1,4 @@
+import { quotationArchiveRoutes } from './routes/quotation-archive'
 import { publicSitemap, robotsText } from './lib/seo'
 // Go Sanchari web portal — one Cloudflare Worker serving pages, API, queue consumer and cron jobs.
 
@@ -14,6 +15,8 @@ import { authRoutes } from './routes/auth'
 import { guestRoutes } from './routes/guest'
 import { staffRoutes } from './routes/staff'
 import { calculatorRoutes } from './routes/rate-calculator'
+import { propertyReviewLinkRoutes } from './routes/property-review-links'
+import { bookingReviewRoutes } from './routes/booking-reviews'
 import { opsRoutes } from './routes/staff-ops'
 import { staffRoomRoutes } from './routes/staff-rooms'
 import { rateSheetRoutes } from './routes/admin-ratesheet'
@@ -28,6 +31,12 @@ import { propertyEditorRoutes } from './routes/admin-properties'
 import { wizardRoutes } from './routes/admin-wizard'
 import { admin2Routes } from './routes/admin2'
 import { webhookRoutes } from './routes/webhooks'
+import { apiRoutes } from './routes/api'
+import { integrationRoutes } from './routes/admin-integrations'
+import { b2bRateRoutes } from './routes/b2b-rates'
+import { blogRoutes } from './routes/blog'
+import { paymentLinkRoutes } from './routes/payment-links'
+import { adminBlogRoutes } from './routes/admin-blog'
 import { handleQueue } from './jobs/queue'
 import { handleScheduled } from './jobs/cron'
 import { getSettings } from './lib/settings'
@@ -40,11 +49,11 @@ const app = new Hono<AppEnv>()
 const security = secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"],
-    scriptSrc: [NONCE, 'https://connect.facebook.net', "'self'", 'https://challenges.cloudflare.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net'],
+    scriptSrc: [NONCE, "'self'", 'https://connect.facebook.net', 'https://challenges.cloudflare.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net', 'https://www.googletagmanager.com'],
     styleSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
     fontSrc: ["'self'"],
     imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-    connectSrc: ["'self'", 'https://www.facebook.com', 'https://www.facebook.net', 'https://connect.facebook.net'],
+    connectSrc: ["'self'", 'https://www.facebook.com', 'https://www.facebook.net', 'https://connect.facebook.net', 'https://www.google-analytics.com', 'https://region1.google-analytics.com'],
     frameSrc: ["'self'", 'https://challenges.cloudflare.com', 'https://www.youtube-nocookie.com', 'https://player.vimeo.com'],
     mediaSrc: ["'self'"],
     formAction: ["'self'"],
@@ -71,6 +80,16 @@ app.use('*', async (c, next) => {
   if (!c.req.path.startsWith('/app.') && !c.req.path.startsWith('/brand/')) await applyTaxonomy(c.env).catch(() => {})
   await next()
 })
+// The guest payment page's form is answered with a redirect to PhonePe's checkout, and browsers apply form-action to
+// that redirect too. Allow PhonePe there only (registered before the security headers so it adjusts them last).
+app.use('/pay/:token', async (c, next) => {
+  await next()
+  const csp = c.res.headers.get('Content-Security-Policy')
+  if (csp) c.res.headers.set('Content-Security-Policy', csp.replace("form-action 'self'", "form-action 'self' https://*.phonepe.com"))
+  // PhonePe blocks checkout (UPI QR/intent) unless the browser shows it came from our registered domain. This policy
+  // sends only the origin (https://gosanchari.com) to PhonePe, never the link's secret path.
+  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+})
 app.use('*', (c, next) => (c.req.path === '/chat/ws' ? next() : security(c, next)))
 // Form posts must come from our own pages (webhooks use JSON and verify signatures).
 app.use('*', csrf())
@@ -92,14 +111,22 @@ app.get('/sitemap.xml', publicSitemap)
 app.get('/healthz', (c) => c.json({ ok: true }))
 
 app.route('/', webhookRoutes)
+app.route('/', apiRoutes)
 app.route('/', authRoutes)
 app.route('/', bookingDocRoutes)
 app.route('/', guestRoutes)
 app.route('/', staffRoutes)
 app.route('/', opsRoutes)
+app.route('/', propertyReviewLinkRoutes)
+app.route('/', bookingReviewRoutes)
+app.route('/', quotationArchiveRoutes)
 app.route('/', calculatorRoutes)
 app.route('/', staffRoomRoutes)
 app.route('/', rateSheetRoutes)
+app.route('/', b2bRateRoutes)
+app.route('/', blogRoutes)
+app.route('/', paymentLinkRoutes)
+app.route('/', adminBlogRoutes)
 app.route('/', assistantRoutes)
 app.route('/', wizardRoutes)
 app.route('/', propertyEditorRoutes)
@@ -109,6 +136,7 @@ app.route('/', confirmationRoutes)
 app.route('/', voucherRoutes)
 app.route('/', availabilityCheckRoutes)
 app.route('/', admin2Routes)
+app.route('/', integrationRoutes)
 app.route('/', publicRoutes)
 
 app.notFound((c) =>
@@ -122,7 +150,8 @@ app.notFound((c) =>
 
 app.onError(async (err, c) => {
   if (err instanceof HTTPException) return err.getResponse()
-  console.error('Unhandled error', c.req.method, c.req.path, err)
+  if (c.req.path.startsWith('/review-stay/')) console.error('Unhandled guest review error', c.req.method)
+  else console.error('Unhandled error', c.req.method, c.req.path, err)
   if (c.req.header('accept')?.includes('application/json')) return c.json({ error: 'Something went wrong' }, 500)
   const s = await getSettings(c.env).catch(() => null)
   return c.html(
