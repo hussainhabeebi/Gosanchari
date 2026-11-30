@@ -68,7 +68,7 @@ export async function runJob(env: Env, job: JobMessage): Promise<void> {
     case 'sync_kb':
       return job.what === 'property' && job.id ? syncPropertyKb(env, job.id) : syncContentKb(env)
     case 'whatsapp': {
-      const r = await sendWhatsApp(env, job.to, job.text, job.template ? { name: job.template, params: job.params ?? [] } : undefined)
+      const r = await sendWhatsApp(env, job.to, job.text, job.template ? { name: job.template, params: job.params ?? [] } : undefined, job.document)
       if (!r.ok) throw new Error(`WhatsApp send failed: ${r.error}`)
       return
     }

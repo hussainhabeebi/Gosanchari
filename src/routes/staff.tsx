@@ -344,7 +344,7 @@ staffRoutes.get('/staff/enquiries/:id', requirePerm('manage_enquiries'), async (
   const tags = parseJson<string[]>(e.tags, [])
   const prefs = notes.filter((n) => n.kind === 'preference')
   const plain = notes.filter((n) => n.kind === 'note')
-  const templates = Object.entries(s.whatsapp_templates).filter(([k]) => k !== 'otp')
+  const templates = Object.entries(s.whatsapp_templates).filter(([k]) => !['otp', 'availability_check', 'voucher_guest'].includes(k))
   const quick = [
     `Hi ${e.guest_name}, thanks for reaching out to Go Sanchari! I'm ${u.name}. Let me check the best options for you.`,
     `Could you confirm your travel dates and the number of adults and children?`,
@@ -787,7 +787,7 @@ staffRoutes.get('/staff/profile', async (c) => {
     u.id, since, u.id, since, u.id, since, u.id, since,
   )
   const notify = parseJson<Record<string, boolean>>(me?.notify_settings, {})
-  const events: [string, string][] = [['new_enquiry', 'New enquiries'], ['booking', 'New bookings'], ['quote_accepted', 'Quotes accepted'], ['refund_request', 'Refund requests'], ['low_review', 'Low-rated reviews'], ['daily_summary', 'Daily summary'], ['rate_expiry', 'Season rates ending'], ['voucher_request', 'Vouchers to approve']]
+  const events: [string, string][] = [['new_enquiry', 'New enquiries'], ['booking', 'New bookings'], ['quote_accepted', 'Quotes accepted'], ['refund_request', 'Refund requests'], ['low_review', 'Low-rated reviews'], ['daily_summary', 'Daily summary'], ['rate_expiry', 'Season rates ending'], ['voucher_request', 'Vouchers to approve'], ['availability_check', 'Availability checks sent to resorts']]
   return page(c, { title: 'My profile', area: 'staff', active: 'profile' }, (
     <div class="stack-lg">
       <h1>My profile</h1>

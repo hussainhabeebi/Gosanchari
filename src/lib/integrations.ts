@@ -41,28 +41,14 @@ export async function sendWhatsApp(
   to: string,
   text: string,
   template?: { name: string; params: string[]; lang?: string; copyCode?: string },
+  document?: { link: string; filename: string },
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   const phone = to.replace(/[^\d]/g, '')
   if (!whatsappConfigured(env)) {
-    console.log(`[whatsapp:dry-run] to=${phone} text=${text}`)
+    console.log(`[whatsapp:dry-run] to=${phone} text=${text}${document ? ` document=${document.link}` : ''}`)
     return { ok: true, id: 'dry-run' }
   }
-  const payload = template
-    ? {
-        messaging_product: 'whatsapp',
-        to: phone,
-        type: 'template',
-        template: {
-          name: template.name,
-          language: { code: template.lang ?? 'en' },
-          components: [
-            { type: 'body', parameters: template.params.map((p) => ({ type: 'text', text: p })) },
-            // Authentication templates have a required "Copy code" button; Meta rejects the send without it.
-            ...(template.copyCode ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: template.copyCode }] }] : []),
-          ],
-        },
-      }
-    : { messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: text, preview_url: true } }
+  const payload = whatsappPayload(phone, text, template, document)
   // A slow or stuck WhatsApp API must not leave someone waiting on the login screen.
   const r = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
     method: 'POST',
@@ -74,6 +60,30 @@ export async function sendWhatsApp(
   const j = (await r.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message: string } }
   if (!r.ok) return { ok: false, error: j.error?.message ?? `HTTP ${r.status}` }
   return { ok: true, id: j.messages?.[0]?.id }
+}
+
+/** Cloud API message body: a text (or a PDF document with the text as its caption), or an approved template
+ *  (with the document as its header when one is given). */
+export function whatsappPayload(phone: string, text: string, template?: { name: string; params: string[]; lang?: string; copyCode?: string }, document?: { link: string; filename: string }) {
+  if (template) {
+    return {
+      messaging_product: 'whatsapp',
+      to: phone,
+      type: 'template',
+      template: {
+        name: template.name,
+        language: { code: template.lang ?? 'en' },
+        components: [
+          ...(document ? [{ type: 'header', parameters: [{ type: 'document', document: { link: document.link, filename: document.filename } }] }] : []),
+          { type: 'body', parameters: template.params.map((p) => ({ type: 'text', text: p })) },
+          // Authentication templates have a required "Copy code" button; Meta rejects the send without it.
+          ...(template.copyCode ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: template.copyCode }] }] : []),
+        ],
+      },
+    }
+  }
+  if (document) return { messaging_product: 'whatsapp', to: phone, type: 'document', document: { link: document.link, filename: document.filename, caption: text.slice(0, 1024) } }
+  return { messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: text, preview_url: true } }
 }
 
 export async function verifyWhatsAppSignature(env: Env, body: string, header: string | undefined): Promise<boolean> {

@@ -52,6 +52,14 @@ Guests log in with any phone number (OTP). Demo quote link: `/q/demo-quote-token
 
 **Booking confirmation voucher (after the advance payment):** a quotation is not a confirmation. Once the guest's advance is recorded on the booking, staff fill in the kids' ages and any remarks and click *Send voucher for admin approval*. Admins approve it in *Bookings → Voucher approvals*, adding their own remarks, or send it back with a reason. The approved voucher, headed **Booking Confirmed**, appears in the requesting staff member's *Bookings → My vouchers* (and on WhatsApp) with a PDF download. It shows the guest, kids' ages, resort name, contact number and location, dates, room categories, amenities, payments, total, advance paid, the balance payable at check-in, and all remarks. Approved vouchers are frozen snapshots; to change one, send an updated voucher for approval. Only admins can approve by default (*Approve booking confirmation vouchers* in Staff & roles).
 
+**Automatic guest & resort messages (WhatsApp):**
+- *Check with resort* (`/staff/availability-check`, staff and admins): enter property, check-in / check-out, adults, kids, kids' ages, rooms and remarks, then *Check availability*. The request goes to the resort's contact number on WhatsApp and to its email addresses (Properties → Contact details); the owner's WhatsApp (Settings) and admins get a copy. Record the resort's answer on the same page.
+- When an admin approves a booking voucher (*Voucher approvals*) or a quotation confirmation (*Booking Approvals*), the guest gets the **Booking Confirmed** voucher as a PDF on WhatsApp, with a private link to view it online (`/v/<token>`). Staff can resend it from the booking / request page.
+- 07:00 IST on the check-in day: a good-morning reminder with check-in time, map and resort contact.
+- 19:00 IST on the check-in day: "Is the room okay and is everything fine with your stay?".
+- 19:00 IST on the check-out day: thank-you message with the property's **Google review link** (Properties → Location → *Google review link*; falls back to the website review page).
+- Each message goes out once (`guest_journey_messages`). Texts are editable in *Admin → Settings → WhatsApp → Automatic guest & resort messages*. WhatsApp only lets a business start a conversation with a Meta-approved template, so create templates in Meta Business Manager and enter their names there (the voucher template needs a *Document* header); without a name, plain text is sent, which only reaches people who messaged you in the last 24 hours.
+
 **Combining room categories in one quote option:** under *Rooms*, click *+ Add another room category* (e.g. 4 Standard Non-AC + 2 Standard AC = 6 rooms). Each category is priced by its own rates and GST slab and the option shows the combined total. Guests are shared across the rooms, and the discount is checked against the combined Staff Rate floor. Converting such a quote makes one booking for the combined price and also reserves the extra categories' rooms (released if the booking is cancelled). To change a combined booking's dates, cancel it and send a new quote.
 
 **Booking flow:** enquiry → staff quote (WhatsApp link) → guest clicks *Accept* → staff get an alert and a task →
@@ -62,7 +70,7 @@ npm test          # unit tests: pricing, coupons, GST, SQL guard, search parsing
 npm run typecheck
 ```
 
-Trigger cron jobs locally: `curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=30+1+*+*+*"` (daily) or `cron=30+2+*+*+1` (weekly).
+Trigger cron jobs locally: `curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=30+1+*+*+*"` (daily), `cron=30+13+*+*+*` (evening guest messages) or `cron=30+2+*+*+1` (weekly).
 
 ## Deploy to Cloudflare
 

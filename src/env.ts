@@ -13,7 +13,7 @@ export type JobMessage =
   | { type: 'review_reply_draft'; reviewId: number }
   | { type: 'review_summary'; propertyId: number }
   | { type: 'sync_kb'; what: 'property' | 'content'; id?: number }
-  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[] }
+  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[]; document?: { link: string; filename: string } }
 
 export interface Env {
   DB: D1Database

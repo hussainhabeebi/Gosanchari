@@ -8,7 +8,8 @@ import { hashPassword, logOutEverywhere, permissionsFor, requirePerm, requireSta
 import { all, enqueue, first, insertId, logActivity, run } from '../lib/db'
 import { askAi } from '../lib/assist'
 import { DEFAULT_PERMISSIONS, PERMISSION_LABELS, ROLE_LABELS, STAFF_ROLES, type PermissionKey, type Permissions, type Role } from '../lib/permissions'
-import { AI_FEATURES, DEFAULT_SETTINGS, getContent, getSettings, saveContent, saveSetting, type AiFeature, type Settings } from '../lib/settings'
+import { AI_FEATURES, DEFAULT_SETTINGS, getContent, getSettings, JOURNEY_KINDS, saveContent, saveSetting, type AiFeature, type Settings } from '../lib/settings'
+import { JOURNEY_LABELS, JOURNEY_PARAMS } from '../lib/journey'
 import { mediaUrl } from '../lib/integrations'
 import type { TaxSlab } from '../lib/pricing'
 import type { ReviewRow } from '../lib/types'
@@ -549,7 +550,7 @@ admin2Routes.get('/admin/settings', requirePerm('manage_settings'), async (c) =>
   const today = parseInt((await c.env.KV.get(`ai:count:${todayIST()}`)) ?? '0', 10)
   const gkey = await geminiKey(c.env)
   const events = Object.keys(s.notifications) as (keyof Settings['notifications'])[]
-  const eventLabel: Record<string, string> = { new_enquiry: 'New enquiry', booking: 'New booking', quote_accepted: 'Quote accepted by guest', refund_request: 'Refund request', low_review: 'Low-rated review', daily_summary: 'Daily summary', rate_expiry: 'Season rates ending (renew rates)', voucher_request: 'Booking voucher waiting for approval' }
+  const eventLabel: Record<string, string> = { new_enquiry: 'New enquiry', booking: 'New booking', quote_accepted: 'Quote accepted by guest', refund_request: 'Refund request', low_review: 'Low-rated review', daily_summary: 'Daily summary', rate_expiry: 'Season rates ending (renew rates)', voucher_request: 'Booking voucher waiting for approval', availability_check: 'Availability check sent to a resort (copy)' }
   return page(c, { title: 'Settings', area: 'admin', active: 'settings' }, (
     <form method="post" action="/admin/settings" class="stack-lg">
       <h1>Settings</h1>
@@ -594,8 +595,17 @@ admin2Routes.get('/admin/settings', requirePerm('manage_settings'), async (c) =>
         <h2>WhatsApp</h2>
         <p>Status: {c.env.WHATSAPP_TOKEN ? <span class="ok">Connected (number id {c.env.WHATSAPP_PHONE_NUMBER_ID})</span> : <span class="error">Not connected — messages are logged only</span>}. Webhook: <code>{c.env.SITE_URL}/webhooks/whatsapp</code></p>
         <Field label="Owner's WhatsApp (daily summary)"><input name="owner_whatsapp" value={s.owner_whatsapp} /></Field>
-        {(Object.keys(s.whatsapp_templates) as (keyof Settings['whatsapp_templates'])[]).map((k) => (
+        {(Object.keys(s.whatsapp_templates) as (keyof Settings['whatsapp_templates'])[]).filter((k) => !(JOURNEY_KINDS as readonly string[]).includes(k)).map((k) => (
           <Field label={`Template: ${k}`} hint="Placeholders: {name} {code} {property} {dates} {date} {amount} {time} {map} {address} {contact} {link} {valid}"><textarea name={`wa_${k}`} rows={2}>{s.whatsapp_templates[k]}</textarea></Field>
+        ))}
+        <h3 id="auto-messages">Automatic guest &amp; resort messages</h3>
+        <p class="small muted">Sent automatically: availability check to the resort, the approved “Booking Confirmed” voucher PDF to the guest, a reminder on the morning of check-in (07:00), an evening “is the room / stay okay?” message on the check-in day (19:00) and the property’s review link on the check-out day (19:00). WhatsApp only lets a business start a conversation with a <strong>Meta-approved template</strong>; enter the approved template name to use it (its body variables are filled in the order shown). Without a name the text below is sent, which only reaches people who messaged you in the last 24 hours.</p>
+        {JOURNEY_KINDS.map((k) => (
+          <div class="upload-box stack">
+            <strong>{JOURNEY_LABELS[k]}</strong>
+            <Field label="Message text" hint={`Placeholders: ${JOURNEY_PARAMS[k].map((x) => `{${x}}`).join(' ')}`}><textarea name={`wa_${k}`} rows={3}>{s.whatsapp_templates[k]}</textarea></Field>
+            <Field label="Meta-approved template name (optional)" hint={`Body variables: ${JOURNEY_PARAMS[k].map((x, i) => `{{${i + 1}}} = ${x}`).join(', ')}${k === 'voucher_guest' ? '. Template header type: Document (the PDF is attached there).' : ''}`}><input name={`wam_${k}`} value={s.whatsapp_meta_templates?.[k] ?? ''} maxlength={120} placeholder="e.g. gs_checkin_day" /></Field>
+          </div>
         ))}
       </section>
 
@@ -675,6 +685,7 @@ admin2Routes.post('/admin/settings', requirePerm('manage_settings'), async (c) =
   if (slabs.length && slabs.every((x) => Number.isFinite(x.rate))) await saveSetting(c.env, 'tax_slabs', slabs)
   await saveSetting(c.env, 'booking', { hold_minutes: Math.max(30, int(f.hold_minutes, 1440)), quote_validity_days: Math.max(1, int(f.quote_validity_days, 3)) })
   await saveSetting(c.env, 'whatsapp_templates', templates)
+  await saveSetting(c.env, 'whatsapp_meta_templates', Object.fromEntries(JOURNEY_KINDS.map((k) => [k, str(f[`wam_${k}`], 120).trim()]).filter(([, v]) => v)))
   await saveSetting(c.env, 'owner_whatsapp', normalizePhone(f.owner_whatsapp) ?? '')
   await saveSetting(c.env, 'email', { from: str(f.email_from, 120), reply_to: str(f.email_reply_to, 120) })
   await saveSetting(c.env, 'notifications', notifications)

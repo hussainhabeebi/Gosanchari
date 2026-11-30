@@ -3,7 +3,7 @@
 import type { Env, JobMessage } from '../env'
 import { eachNight, nowIso, parseJson } from './util'
 import type { RoomRates, SeasonRate } from './pricing'
-import { getSettings } from './settings'
+import { getSettings, type NotifyEvent } from './settings'
 import type { Role } from './permissions'
 
 type Bind = string | number | null
@@ -126,7 +126,7 @@ export async function loadPricing(env: Env, roomId: number): Promise<{ room: Roo
 
 // ---- Notifications to staff (WhatsApp, by role, per Settings) ----
 
-export async function notifyStaff(env: Env, event: 'new_enquiry' | 'booking' | 'quote_accepted' | 'refund_request' | 'low_review' | 'daily_summary' | 'rate_expiry' | 'voucher_request', text: string) {
+export async function notifyStaff(env: Env, event: NotifyEvent, text: string) {
   const s = await getSettings(env)
   const roles = (s.notifications[event] ?? []) as Role[]
   if (!roles.length) return
