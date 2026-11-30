@@ -151,7 +151,7 @@ availabilityCheckRoutes.post(BASE, requirePerm('manage_quotes'), async (c) => {
   const nights = nightsBetween(checkIn, checkOut)
   const vars = {
     property: p.name, code, checkin: fmtDate(checkIn), checkout: fmtDate(checkOut), nights, adults, kids: children,
-    kids_ages: kidsAges ? ` (age ${kidsAges})` : '', rooms: roomsText || 'Please suggest the best available', remarks: remarks || '-', staff: u.name,
+    kids_ages: kidsAges || '-', rooms: roomsText || 'Please suggest the best available', remarks: remarks || '-', staff: u.name,
   }
   const s = await getSettings(c.env)
   const sentTo: { whatsapp: string[]; email: string[] } = { whatsapp: [], email: [] }
@@ -181,7 +181,7 @@ availabilityCheckRoutes.post(BASE, requirePerm('manage_quotes'), async (c) => {
   if (s.owner_whatsapp) phones.add(s.owner_whatsapp.replace(/\D/g, ''))
   for (const m of staff) if (m.phone && m.id !== u.id && parseJson<Record<string, boolean>>(m.notify_settings, {}).availability_check !== false) phones.add(m.phone.replace(/\D/g, ''))
   phones.delete(resortPhone.replace(/\D/g, ''))
-  for (const to of phones) if (to) await enqueue(c.env, { type: 'whatsapp', to, text: copy })
+  for (const to of phones) if (to) await enqueue(c.env, { type: 'whatsapp', to, text: copy, audience: 'staff' })
 
   const where = [sentTo.whatsapp.length ? 'WhatsApp' : '', sentTo.email.length ? `email (${sentTo.email.length})` : ''].filter(Boolean).join(' and ')
   return redirectMsg(c, BASE, where

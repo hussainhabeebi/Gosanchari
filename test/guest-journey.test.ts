@@ -52,7 +52,7 @@ describe('Availability check with a resort', () => {
     expect(await f.location(r)).toContain('sent to Ice Hills Resort on WhatsApp and email (2)')
     const toResort = f.sent.find((m) => m.to === '+91 94470 11111')
     expect(toResort.text).toContain('Check-in: 24 Dec 2030')
-    expect(toResort.text).toContain('Kids: 2 (age 5, 8)')
+    expect(toResort.text).toContain('Kids: 2 (age: 5, 8)')
     expect(toResort.text).toContain('Rooms: 2 × Standard AC')
     expect(toResort.text).not.toContain('Pool Villa')
     expect(toResort.text).toContain('Honeymoon couple, early check-in')

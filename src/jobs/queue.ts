@@ -7,6 +7,8 @@ import { PHOTO_CATEGORIES } from '../lib/catalog'
 import { FACILITIES } from '../lib/search'
 import { first, notifyStaff, run } from '../lib/db'
 import { sendWhatsApp } from '../lib/integrations'
+import { getSettings } from '../lib/settings'
+import { approvedTemplate, paramValue } from '../lib/whatsapp'
 import { embedProperty, syncContentKb, syncPropertyKb } from '../lib/properties'
 import type { MessageRow, ReviewRow } from '../lib/types'
 
@@ -86,7 +88,12 @@ export async function runJob(env: Env, job: JobMessage): Promise<void> {
     case 'sync_kb':
       return job.what === 'property' && job.id ? syncPropertyKb(env, job.id) : syncContentKb(env)
     case 'whatsapp': {
-      const r = await sendWhatsApp(env, job.to, job.text, job.template ? { name: job.template, params: job.params ?? [] } : undefined, job.document)
+      let template = job.template ? { name: job.template, params: job.params ?? [] } : undefined
+      if (!template && job.audience === 'staff') {
+        const t = approvedTemplate(await getSettings(env), 'staff_alert')
+        if (t) template = { name: t.name, params: [paramValue(job.text)] }
+      }
+      const r = await sendWhatsApp(env, job.to, job.text, template, job.document)
       if (!r.ok) throw new Error(`WhatsApp send failed: ${r.error}`)
       return
     }

@@ -4,6 +4,7 @@
 
 import type { Env } from '../env'
 import { getSettings } from './settings'
+import { GRAPH, waConfig, waReady } from './whatsapp'
 import { hmacHex, timingSafeEqual } from './util'
 
 // ---- Turnstile ----
@@ -30,8 +31,9 @@ export function fillTemplate(tpl: string, vars: Record<string, string | number |
   return tpl.replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? '' : String(vars[k])))
 }
 
-export function whatsappConfigured(env: Env): boolean {
-  return !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID)
+/** WhatsApp is connected (credentials saved in Admin → WhatsApp, or the WHATSAPP_* Worker secrets). */
+export async function whatsappConfigured(env: Env): Promise<boolean> {
+  return waReady(await waConfig(env))
 }
 
 /** Sends a WhatsApp text. Outside the 24h customer-care window Meta requires approved templates;
@@ -44,15 +46,16 @@ export async function sendWhatsApp(
   document?: { link: string; filename: string },
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   const phone = to.replace(/[^\d]/g, '')
-  if (!whatsappConfigured(env)) {
+  const cfg = await waConfig(env)
+  if (!waReady(cfg)) {
     console.log(`[whatsapp:dry-run] to=${phone} text=${text}${document ? ` document=${document.link}` : ''}`)
     return { ok: true, id: 'dry-run' }
   }
   const payload = whatsappPayload(phone, text, template, document)
   // A slow or stuck WhatsApp API must not leave someone waiting on the login screen.
-  const r = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+  const r = await fetch(`${GRAPH}/${cfg.phone_number_id}/messages`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(10_000),
   }).catch((e: unknown) => e as Error)
@@ -87,18 +90,20 @@ export function whatsappPayload(phone: string, text: string, template?: { name: 
 }
 
 export async function verifyWhatsAppSignature(env: Env, body: string, header: string | undefined): Promise<boolean> {
-  if (!env.WHATSAPP_APP_SECRET) return env.ENVIRONMENT !== 'production'
+  const secret = (await waConfig(env)).app_secret
+  if (!secret) return env.ENVIRONMENT !== 'production'
   if (!header?.startsWith('sha256=')) return false
-  return timingSafeEqual(await hmacHex(env.WHATSAPP_APP_SECRET, body), header.slice(7))
+  return timingSafeEqual(await hmacHex(secret, body), header.slice(7))
 }
 
 export async function downloadWhatsAppMedia(env: Env, mediaId: string): Promise<{ data: ArrayBuffer; type: string } | null> {
-  if (!whatsappConfigured(env)) return null
+  const cfg = await waConfig(env)
+  if (!waReady(cfg)) return null
   const meta = (await (
-    await fetch(`https://graph.facebook.com/v21.0/${mediaId}`, { headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}` } })
+    await fetch(`${GRAPH}/${mediaId}`, { headers: { Authorization: `Bearer ${cfg.token}` } })
   ).json()) as { url?: string; mime_type?: string }
   if (!meta.url) return null
-  const r = await fetch(meta.url, { headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}` } })
+  const r = await fetch(meta.url, { headers: { Authorization: `Bearer ${cfg.token}` } })
   if (!r.ok) return null
   return { data: await r.arrayBuffer(), type: meta.mime_type ?? 'application/octet-stream' }
 }

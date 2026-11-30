@@ -13,7 +13,7 @@ export type JobMessage =
   | { type: 'review_reply_draft'; reviewId: number }
   | { type: 'review_summary'; propertyId: number }
   | { type: 'sync_kb'; what: 'property' | 'content'; id?: number }
-  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[]; document?: { link: string; filename: string } }
+  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[]; document?: { link: string; filename: string }; audience?: 'staff' }
 
 export interface Env {
   DB: D1Database
@@ -44,6 +44,8 @@ export interface Env {
   WHATSAPP_PHONE_NUMBER_ID?: string
   WHATSAPP_VERIFY_TOKEN?: string
   WHATSAPP_APP_SECRET?: string
+  /** WhatsApp Business Account ID (for creating message templates). Can also be saved in Admin → WhatsApp. */
+  WHATSAPP_BUSINESS_ACCOUNT_ID?: string
   RESEND_API_KEY?: string
   GOOGLE_CLIENT_ID?: string
   GOOGLE_CLIENT_SECRET?: string

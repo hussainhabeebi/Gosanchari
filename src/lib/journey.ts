@@ -9,6 +9,7 @@ import { all, enqueue, first, run } from './db'
 import { contact as readContact } from './catalog'
 import { fillTemplate } from './integrations'
 import { getSettings, type JourneyKind, type Settings } from './settings'
+import { approvedTemplate, paramValue } from './whatsapp'
 import { fmtDate, randomToken } from './util'
 import type { VoucherData } from './vouchers'
 
@@ -35,14 +36,11 @@ type Vars = Record<string, string | number | null | undefined>
 export async function sendJourneyMessage(env: Env, kind: JourneyKind, to: string, vars: Vars, opts: { document?: { link: string; filename: string }; settings?: Settings } = {}): Promise<string> {
   const s = opts.settings ?? (await getSettings(env))
   const text = fillTemplate(s.whatsapp_templates[kind], vars)
-  const template = s.whatsapp_meta_templates?.[kind]?.trim()
-  await enqueue(env, {
-    type: 'whatsapp',
-    to,
-    text,
-    ...(template ? { template, params: JOURNEY_PARAMS[kind].map((k) => String(vars[k] ?? '').replace(/\s*\n\s*/g, ' ').trim() || '-') } : {}),
-    ...(opts.document ? { document: opts.document } : {}),
-  })
+  const t = approvedTemplate(s, kind)
+  const params = t ? (t.params.length ? t.params : JOURNEY_PARAMS[kind]).map((k) => paramValue(vars[k])) : undefined
+  // A template without a Document header cannot carry the PDF; its text then links to the voucher instead.
+  const document = opts.document && (!t || t.document) ? opts.document : undefined
+  await enqueue(env, { type: 'whatsapp', to, text, ...(t ? { template: t.name, params } : {}), ...(document ? { document } : {}) })
   return text
 }
 
@@ -62,6 +60,7 @@ export const voucherFileName = (code: string) => `Booking-Confirmed-${code.repla
 /** Send the approved voucher to the guest on WhatsApp: the PDF as a document, with a link to view it online. */
 export async function sendVoucherToGuest(env: Env, kind: 'booking' | 'quote', refId: number, code: string, v: Pick<VoucherData, 'guest_name' | 'guest_phone' | 'resort_name' | 'check_in' | 'check_out'>, bookingId?: number): Promise<boolean> {
   if (!v.guest_phone?.replace(/\D/g, '')) return false
+  if (!journeyOn(await getSettings(env), 'voucher_guest')) return false
   const token = await guestVoucherToken(env, kind, refId)
   const link = `${env.SITE_URL}/v/${token}`
   const file = voucherFileName(code)
@@ -142,7 +141,10 @@ function resortPhone(st: JourneyStay, s: Settings): string {
   return con.phone || st.owner_phone || s.business.phone
 }
 
+export const journeyOn = (s: Settings, kind: JourneyKind) => s.journey_enabled?.[kind] !== false
+
 async function deliver(env: Env, kind: JourneyKind, st: JourneyStay, vars: Vars, s: Settings): Promise<boolean> {
+  if (!journeyOn(s, kind)) return false
   if (!(await claim(env, kind, st))) return false
   const text = await sendJourneyMessage(env, kind, st.phone, vars, { settings: s })
   if (st.source === 'booking') await run(env, "INSERT INTO messages (booking_id, sender, channel, body) VALUES (?, 'system', 'whatsapp', ?)", st.source_id, text)

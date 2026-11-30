@@ -123,6 +123,7 @@ const ADMIN_NAV: { key: string; href: string; label: string; perm: keyof Permiss
   { key: 'reviews', href: '/admin/reviews', label: 'Reviews', perm: 'manage_reviews' },
   { key: 'review-links', href: '/staff/review-links', label: 'Review Links', perm: 'manage_bookings' },
   { key: 'content', href: '/admin/content', label: 'Website content', perm: 'manage_content' },
+  { key: 'whatsapp', href: '/admin/whatsapp', label: 'WhatsApp', perm: 'manage_settings' },
   { key: 'settings', href: '/admin/settings', label: 'Settings', perm: 'manage_settings' },
   { key: 'integrations', href: '/admin/integrations', label: 'API & integrations', perm: 'manage_settings' },
   { key: 'activity', href: '/admin/activity', label: 'Activity log', perm: 'view_activity' },
@@ -199,6 +200,7 @@ const NAV_GROUPS: NavGroup[] = [
   { label: 'Website Settings', icon: 'gear', items: [
     { key: 'content', href: '/admin/content', label: 'Website content', perm: 'manage_content' },
     { key: 'blog', href: '/admin/blog', label: 'Blog', perm: 'manage_blog' },
+    { key: 'whatsapp', href: '/admin/whatsapp', label: 'WhatsApp & notifications', perm: 'manage_settings' },
     { key: 'settings', href: '/admin/settings', label: 'Settings', perm: 'manage_settings' },
     { key: 'integrations', href: '/admin/integrations', label: 'API & integrations', perm: 'manage_settings' },
     { key: 'staff', href: '/admin/staff', label: 'Staff & roles', perm: 'manage_staff' },
