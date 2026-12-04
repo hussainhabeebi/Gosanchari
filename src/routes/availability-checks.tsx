@@ -12,6 +12,7 @@ import { contact as readContact } from '../lib/catalog'
 import { sendEmail } from '../lib/integrations'
 import { sendJourneyMessage } from '../lib/journey'
 import { getSettings } from '../lib/settings'
+import { hideRates } from '../lib/availability-replies'
 import type { Role } from '../lib/permissions'
 import { fmtDate, fmtDateTime, int, isDate, nightsBetween, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
 import { form, redirectMsg } from './helpers'
@@ -50,6 +51,8 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
     ? await all<{ check_id: number; body: string; media_key: string | null; media_type: string | null; created_at: string }>(c.env,
       `SELECT check_id, body, media_key, media_type, created_at FROM availability_check_replies WHERE check_id IN (${placeholders(checks.length)}) ORDER BY id`, ...checks.map((x) => x.id))
     : []
+  // Resort rates in replies: only for roles allowed to see net rates.
+  const showRates = u.role === 'admin' || (await permissionsFor(c.env, u.role)).view_net_rates
   const pre = int(c.req.query('property'))
   const today = todayIST()
   return page(c, { title: 'Check availability with resort', area: 'staff', active: 'availability-check' }, (
@@ -109,8 +112,9 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
                   {replies.filter((r) => r.check_id === a.id).map((r) => (
                     <div class="small avail-reply">
                       <span class="muted">Resort on WhatsApp · {fmtDateTime(r.created_at)}</span>
-                      {r.body && <div style="white-space:pre-wrap">{r.body}</div>}
-                      {r.media_key && (r.media_type?.startsWith('image')
+                      {r.body && <div style="white-space:pre-wrap">{showRates ? r.body : hideRates(r.body)}</div>}
+                      {r.media_key && !showRates && <div class="muted">{r.media_type?.startsWith('image') ? 'Photo' : 'File'} from the resort: visible to management only (it may show rates).</div>}
+                      {r.media_key && showRates && (r.media_type?.startsWith('image')
                         ? <a href={`/staff/media/${encodeURIComponent(r.media_key)}`} target="_blank" rel="noopener"><img class="msg-img" src={`/staff/media/${encodeURIComponent(r.media_key)}`} alt="Photo from the resort" /></a>
                         : <a href={`/staff/media/${encodeURIComponent(r.media_key)}`} target="_blank" rel="noopener">Open file from the resort</a>)}
                     </div>

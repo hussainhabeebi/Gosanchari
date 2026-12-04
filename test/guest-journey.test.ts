@@ -68,10 +68,19 @@ describe('Availability check with a resort', () => {
     expect(f.db.prepare('SELECT status, resort_reply FROM availability_checks').get()).toEqual({ status: 'available', resort_reply: '2 rooms OK at 4200' })
 
     // A reply the resort sent on WhatsApp shows under the request.
-    f.db.prepare("INSERT INTO availability_check_replies (check_id, wa_message_id, from_phone, body) VALUES (?, 'wamid.1', '+919447011111', 'Yes, 2 Standard AC rooms free')").run(row.id)
+    f.db.prepare("INSERT INTO availability_check_replies (check_id, wa_message_id, from_phone, body) VALUES (?, 'wamid.1', '+919447011111', 'Available as of now. Rate Rs.6500/- net on CP for 2 rooms, 24/12')").run(row.id)
+    f.db.prepare("INSERT INTO availability_check_replies (check_id, wa_message_id, from_phone, body, media_key, media_type) VALUES (?, 'wamid.2', '+919447011111', '', 'private/avail/1/x.jpg', 'image/jpeg')").run(row.id)
+    // Sales staff (no "view net rates"): the reply with the rate hidden, and no rate-card photo.
     const after = await (await f.sales.request('http://localhost/staff/availability-check', {}, f.env)).text()
     expect(after).toContain('Resort on WhatsApp')
-    expect(after).toContain('Yes, 2 Standard AC rooms free')
+    expect(after).toContain('Available as of now. Rate [rate hidden] net on CP for 2 rooms, 24/12')
+    expect(after).not.toContain('6500')
+    expect(after).not.toContain('private/avail')
+    expect(after).toContain('visible to management only')
+    // Admin sees everything.
+    const full = await (await f.admin.request('http://localhost/staff/availability-check', {}, f.env)).text()
+    expect(full).toContain('Rs.6500/-')
+    expect(full).toContain('private%2Favail%2F1%2Fx.jpg')
   })
 
   it('refuses wrong dates and resorts without any contact', async () => {

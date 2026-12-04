@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { whatsappAdminRoutes } from '../src/routes/admin-whatsapp'
 import { webhookRoutes } from '../src/routes/webhooks'
+import { hideRates } from '../src/lib/availability-replies'
 import { createTemplates, refreshTemplateStatus, saveWaConfig, templateBody, waConfig } from '../src/lib/whatsapp'
 import { getSettings, saveSetting } from '../src/lib/settings'
 import { morningJourney } from '../src/lib/journey'
@@ -255,3 +256,13 @@ describe('incoming WhatsApp messages', () => {
     expect(enquiries(f)).toBe(before + 1)
   })
 })
+
+describe('resort rates hidden from staff', () => {
+  it('hides amounts but keeps the rest of the reply readable', () => {
+    expect(hideRates('Available as of now. Rate Rs.6500/- net on CP dbl occupancy')).toBe('Available as of now. Rate [rate hidden] net on CP dbl occupancy')
+    expect(hideRates('₹ 5,000 per night, extra bed 1200/-, kids below 5 free')).toBe('[rate hidden] per night, extra bed [rate hidden], kids below 5 free')
+    expect(hideRates('INR 12,500.50 or 6.5k with breakfast for 2 adults, 3 BHK')).toBe('[rate hidden] or [rate hidden] with breakfast for 2 adults, 3 BHK')
+    expect(hideRates('Rooms available 24/12 to 26/12. Tariff 4500 MAP')).toBe('Rooms available 24/12 to 26/12. Tariff [rate hidden] MAP')
+  })
+}
+)

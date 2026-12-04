@@ -576,6 +576,11 @@ staffRoutes.post('/staff/messages/:id/translate', requireStaff, async (c) => {
 staffRoutes.get('/staff/media/:key', async (c) => {
   const key = decodeURIComponent(c.req.param('key'))
   if (key.includes('..')) return c.notFound()
+  // Photos/files resorts send with availability replies may show net rates.
+  if (key.startsWith('private/avail/')) {
+    const u = c.get('user')
+    if (!u || (u.role !== 'admin' && !(await permissionsFor(c.env, u.role)).view_net_rates)) return c.notFound()
+  }
   const obj = await c.env.MEDIA.get(key)
   if (!obj) return c.notFound()
   const h = new Headers()

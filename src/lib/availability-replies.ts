@@ -4,6 +4,21 @@ import type { Env } from '../env'
 import { all, enqueue, first, run } from './db'
 import { downloadWhatsAppMedia } from './integrations'
 import { nowIso, parseJson } from './util'
+import { permissionsFor } from './auth'
+import type { Role } from './permissions'
+
+const HIDDEN = '[rate hidden]'
+/**
+ * Resort replies often quote the net rate ("Rs.6500/- net on CP"). Staff without "view net rates" see the reply with
+ * amounts hidden: anything with a currency sign or "/-", "5k"-style amounts, and any other number of 3+ digits.
+ */
+export function hideRates(text: string): string {
+  return text
+    .replace(/(₹|\brs\.?|\binr\b|\brupees?\b)\s*[\d,]+(\.\d+)?(\s*\/-)?/gi, HIDDEN)
+    .replace(/\b\d[\d,]*(\.\d+)?\s*\/-/g, HIDDEN)
+    .replace(/\b\d+(\.\d+)?\s*k\b/gi, HIDDEN)
+    .replace(/\b\d{1,3}(,\d{2,3})+(\.\d+)?\b|\b\d{3,}(\.\d+)?\b/g, HIDDEN)
+}
 
 /** Last 10 digits: matches "+91 98470 12345", "919847012345" and "09847012345" alike. */
 const tail = (phone: string) => phone.replace(/\D/g, '').slice(-10)
@@ -51,9 +66,10 @@ export async function recordResortReply(env: Env, m: IncomingLike, phone: string
   await run(env, 'INSERT OR IGNORE INTO availability_check_replies (check_id, wa_message_id, from_phone, body, media_key, media_type) VALUES (?, ?, ?, ?, ?, ?)',
     check.id, m.id, phone, body.slice(0, 4000), mediaKey, mediaType)
   await run(env, 'UPDATE availability_checks SET updated_at = ? WHERE id = ?', nowIso(), check.id)
-  const by = check.requested_by ? await first<{ phone: string | null }>(env, 'SELECT phone FROM users WHERE id = ? AND active = 1', check.requested_by) : null
+  const by = check.requested_by ? await first<{ phone: string | null; role: Role }>(env, 'SELECT phone, role FROM users WHERE id = ? AND active = 1', check.requested_by) : null
   if (by?.phone) {
-    const what = body ? body.slice(0, 300) : mediaType?.startsWith('image') ? '[photo]' : '[file]'
+    const full = (await permissionsFor(env, by.role)).view_net_rates
+    const what = body ? (full ? body : hideRates(body)).slice(0, 300) : mediaType?.startsWith('image') ? '[photo]' : '[file]'
     await enqueue(env, { type: 'whatsapp', to: by.phone, text: `Reply from ${check.property_name} for availability check ${check.code}: ${what} — see ${env.SITE_URL}/staff/availability-check`, audience: 'staff' })
   }
   return true
