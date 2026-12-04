@@ -1,6 +1,6 @@
 // Availability check with a resort: staff or admin fill in the dates, guests, rooms and remarks, and the request goes
-// to the resort on WhatsApp and email at once. The owner / admins get a copy on WhatsApp. Staff then record the
-// resort's answer (available / not available / partly) on the same page.
+// to the resort on WhatsApp and email at once. The owner / admins get a copy on WhatsApp. Resort replies on WhatsApp are filed
+// under the check automatically (lib/availability-replies.ts); staff then record the resort's answer (available / not available / partly) on the same page.
 
 import { Hono, type Context } from 'hono'
 import type { AppEnv } from '../env'
@@ -46,12 +46,16 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
       ...(everyone ? [] : [u.id]),
     ),
   ])
+  const replies = checks.length
+    ? await all<{ check_id: number; body: string; media_key: string | null; media_type: string | null; created_at: string }>(c.env,
+      `SELECT check_id, body, media_key, media_type, created_at FROM availability_check_replies WHERE check_id IN (${placeholders(checks.length)}) ORDER BY id`, ...checks.map((x) => x.id))
+    : []
   const pre = int(c.req.query('property'))
   const today = todayIST()
   return page(c, { title: 'Check availability with resort', area: 'staff', active: 'availability-check' }, (
     <div class="stack-lg">
       <h1>Check availability with resort</h1>
-      <p class="muted">Fill in the stay details and click <strong>Check availability</strong>. The request goes to the resort on WhatsApp and email, and admins get a copy. Record the resort’s answer below when they reply.</p>
+      <p class="muted">Fill in the stay details and click <strong>Check availability</strong>. The request goes to the resort on WhatsApp and email, and admins get a copy. Replies the resort sends on WhatsApp appear under the request automatically, and you get a WhatsApp alert; then choose the answer below.</p>
       <form method="post" action={BASE} class="card stack">
         <Field label="Property name *">
           <select name="property_id" required data-property-rooms>
@@ -102,6 +106,15 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
                 {everyone && <td>{a.requester ?? '—'}</td>}
                 <td>
                   <Pill s={a.status} />
+                  {replies.filter((r) => r.check_id === a.id).map((r) => (
+                    <div class="small avail-reply">
+                      <span class="muted">Resort on WhatsApp · {fmtDateTime(r.created_at)}</span>
+                      {r.body && <div style="white-space:pre-wrap">{r.body}</div>}
+                      {r.media_key && (r.media_type?.startsWith('image')
+                        ? <a href={`/staff/media/${encodeURIComponent(r.media_key)}`} target="_blank" rel="noopener"><img class="msg-img" src={`/staff/media/${encodeURIComponent(r.media_key)}`} alt="Photo from the resort" /></a>
+                        : <a href={`/staff/media/${encodeURIComponent(r.media_key)}`} target="_blank" rel="noopener">Open file from the resort</a>)}
+                    </div>
+                  ))}
                   {a.resort_reply && <div class="small">{a.resort_reply}</div>}
                   <form method="post" action={`${BASE}/${a.id}`} class="stack mt">
                     <select name="status" aria-label="Resort answer">{STATUS_LABELS.map(([k, l]) => <option value={k} selected={a.status === k}>{l}</option>)}</select>

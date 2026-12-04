@@ -5,6 +5,7 @@ import type { AppEnv, Env } from '../env'
 import { enqueue, findOrCreateGuest, first, insertId, notifyStaff, run } from '../lib/db'
 import { downloadWhatsAppMedia, verifyWhatsAppSignature } from '../lib/integrations'
 import { templateStatusUpdate, waConfig } from '../lib/whatsapp'
+import { recordResortReply } from '../lib/availability-replies'
 import { detectLanguage } from '../lib/ai'
 import { nowIso, refCode, timingSafeEqual } from '../lib/util'
 
@@ -35,11 +36,19 @@ interface WaMessage {
 webhookRoutes.post('/webhooks/whatsapp', async (c) => {
   const raw = await c.req.text()
   if (!(await verifyWhatsAppSignature(c.env, raw, c.req.header('x-hub-signature-256')))) return c.text('bad signature', 401)
-  const body = JSON.parse(raw) as { entry?: { changes?: { field?: string; value?: { messages?: WaMessage[]; contacts?: { wa_id: string; profile?: { name?: string } }[]; event?: string; message_template_name?: string; reason?: string } }[] }[] }
+  const body = JSON.parse(raw) as { entry?: { changes?: { field?: string; value?: { metadata?: { phone_number_id?: string }; messages?: WaMessage[]; contacts?: { wa_id: string; profile?: { name?: string } }[]; event?: string; message_template_name?: string; reason?: string } }[] }[] }
   const jobs: Promise<void>[] = []
+  // The WhatsApp account can hold other numbers (e.g. the main business number run by another tool). Only messages
+  // to the number connected here are handled; the rest are left alone.
+  const ours = (await waConfig(c.env)).phone_number_id
   for (const entry of body.entry ?? []) for (const ch of entry.changes ?? []) {
     if (ch.field === 'message_template_status_update' && ch.value?.message_template_name && ch.value.event) {
       jobs.push(templateStatusUpdate(c.env, ch.value.message_template_name, ch.value.event, ch.value.reason))
+      continue
+    }
+    const to = ch.value?.metadata?.phone_number_id
+    if (ours && to && to !== ours) {
+      if (ch.value?.messages?.length) console.log('WhatsApp message to another number ignored', JSON.stringify({ phone_number_id: to }))
       continue
     }
     const names = new Map((ch.value?.contacts ?? []).map((x) => [x.wa_id, x.profile?.name ?? '']))
@@ -53,6 +62,8 @@ webhookRoutes.post('/webhooks/whatsapp', async (c) => {
 export async function handleIncoming(env: Env, m: WaMessage, profileName: string): Promise<void> {
   if (await first(env, 'SELECT 1 FROM messages WHERE external_id = ?', m.id)) return
   const phone = '+' + m.from.replace(/\D/g, '')
+  // A resort answering an availability check: file it under the check, not as a new guest enquiry.
+  if (await recordResortReply(env, m, phone)) return
   let enquiry = await first<{ id: number; status: string }>(env, "SELECT id, status FROM enquiries WHERE phone = ? AND status IN ('new','in_progress','quoted') ORDER BY id DESC LIMIT 1", phone)
   let isNew = false
   if (!enquiry) {

@@ -207,3 +207,51 @@ describe('WhatsApp account check', () => {
     expect(s.wa_templates.review_request?.reason).toBe('This API is not supported for this WhatsApp Business Account. (code 200, subcode 2494049, trace Abc123)')
   })
 })
+
+describe('incoming WhatsApp messages', () => {
+  const hook = async (f: ReturnType<typeof fixture>, value: unknown) => {
+    const waits: Promise<unknown>[] = []
+    const ctx = { waitUntil: (p: Promise<unknown>) => waits.push(p), passThroughOnException() {} }
+    const r = await f.app.request('https://gosanchari.test/webhooks/whatsapp', { method: 'POST', body: JSON.stringify({ entry: [{ changes: [{ field: 'messages', value }] }] }) }, f.env, ctx as any)
+    await Promise.all(waits)
+    return r
+  }
+  const setupCheck = async () => {
+    const f = fixture()
+    await saveWaConfig(f.env, { token: 'T', phone_number_id: '111' })
+    const prop = f.db.prepare('SELECT id FROM properties LIMIT 1').get() as any
+    const admin = f.db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get() as any
+    f.db.prepare("UPDATE users SET phone = '+919800000001' WHERE id = ?").run(admin.id)
+    f.db.prepare("INSERT INTO availability_checks (code, property_id, check_in, check_out, sent_to, requested_by) VALUES ('GS-AV-OLD111', ?, '2026-12-20', '2026-12-22', ?, ?)").run(prop.id, JSON.stringify({ whatsapp: ['+91 94470 12345'], email: [] }), admin.id)
+    f.db.prepare("INSERT INTO availability_checks (code, property_id, check_in, check_out, sent_to, requested_by) VALUES ('GS-AV-NEW222', ?, '2026-12-24', '2026-12-26', ?, ?)").run(prop.id, JSON.stringify({ whatsapp: ['+91 94470 12345'], email: [] }), admin.id)
+    return f
+  }
+  const enquiries = (f: ReturnType<typeof fixture>) => (f.db.prepare('SELECT COUNT(*) AS n FROM enquiries').get() as any).n
+
+  it('files a resort reply under its availability check and alerts the staff member who sent it', async () => {
+    const f = await setupCheck()
+    const before = enquiries(f)
+    await hook(f, { metadata: { phone_number_id: '111' }, contacts: [{ wa_id: '919447012345', profile: { name: 'Resort' } }], messages: [{ id: 'wamid.R1', from: '919447012345', timestamp: '1', type: 'text', text: { body: 'Available: 2 deluxe rooms, ₹5,000/night' } }] })
+    const rows = f.db.prepare('SELECT a.code, r.body FROM availability_check_replies r JOIN availability_checks a ON a.id = r.check_id').all() as any[]
+    expect(rows).toEqual([{ code: 'GS-AV-NEW222', body: 'Available: 2 deluxe rooms, ₹5,000/night' }]) // latest open check
+    expect(enquiries(f)).toBe(before) // not a guest enquiry
+    expect(f.sent.at(-1)).toMatchObject({ type: 'whatsapp', to: '+919800000001', audience: 'staff' })
+    expect(f.sent.at(-1).text).toContain('GS-AV-NEW222')
+
+    // Meta retries the same message: recorded once. A reply naming a code goes to that check.
+    await hook(f, { metadata: { phone_number_id: '111' }, messages: [{ id: 'wamid.R1', from: '919447012345', timestamp: '1', type: 'text', text: { body: 'Available: 2 deluxe rooms, ₹5,000/night' } }] })
+    await hook(f, { metadata: { phone_number_id: '111' }, messages: [{ id: 'wamid.R2', from: '919447012345', timestamp: '2', type: 'text', text: { body: 'For gs-av-old111: sold out' } }] })
+    const all = f.db.prepare('SELECT a.code FROM availability_check_replies r JOIN availability_checks a ON a.id = r.check_id ORDER BY r.id').all() as any[]
+    expect(all.map((x) => x.code)).toEqual(['GS-AV-NEW222', 'GS-AV-OLD111'])
+
+  })
+
+  it('ignores messages to another number in the same WhatsApp account, and still files guest messages as enquiries', async () => {
+    const f = await setupCheck()
+    const before = enquiries(f)
+    await hook(f, { metadata: { phone_number_id: '999' }, messages: [{ id: 'wamid.X', from: '919811122233', timestamp: '1', type: 'text', text: { body: 'Hi' } }] })
+    expect(enquiries(f)).toBe(before)
+    await hook(f, { metadata: { phone_number_id: '111' }, messages: [{ id: 'wamid.G', from: '919811122233', timestamp: '1', type: 'text', text: { body: 'Hi, rooms in Munnar?' } }] })
+    expect(enquiries(f)).toBe(before + 1)
+  })
+})

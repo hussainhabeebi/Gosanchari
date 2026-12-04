@@ -66,6 +66,12 @@ describe('Availability check with a resort', () => {
 
     await f.post(f.sales, `/staff/availability-check/${row.id}`, { status: 'available', resort_reply: '2 rooms OK at 4200' })
     expect(f.db.prepare('SELECT status, resort_reply FROM availability_checks').get()).toEqual({ status: 'available', resort_reply: '2 rooms OK at 4200' })
+
+    // A reply the resort sent on WhatsApp shows under the request.
+    f.db.prepare("INSERT INTO availability_check_replies (check_id, wa_message_id, from_phone, body) VALUES (?, 'wamid.1', '+919447011111', 'Yes, 2 Standard AC rooms free')").run(row.id)
+    const after = await (await f.sales.request('http://localhost/staff/availability-check', {}, f.env)).text()
+    expect(after).toContain('Resort on WhatsApp')
+    expect(after).toContain('Yes, 2 Standard AC rooms free')
   })
 
   it('refuses wrong dates and resorts without any contact', async () => {
