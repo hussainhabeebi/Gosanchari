@@ -183,3 +183,27 @@ describe('Admin → WhatsApp', () => {
     expect(meta.calls.at(-1)!.body.text.body).toContain('Anu Thomas')
   })
 })
+
+describe('WhatsApp account check', () => {
+  it('only reads from Meta, shows Meta error details, and never shows the token', async () => {
+    const f = fixture()
+    const meta = fakeMeta()
+    await saveWaConfig(f.env, { token: 'EAAsecrettoken', phone_number_id: '111', waba_id: '222' })
+    const r = await f.app.request('https://gosanchari.test/admin/whatsapp/diagnose', {}, f.env)
+    const html = await r.text()
+    expect(r.status).toBe(200)
+    expect(meta.calls.every((c) => c.method === 'GET')).toBe(true)
+    expect(html).toContain('Go Sanchari')
+    expect(html).toContain('unexpected GET') // a refused question shows Meta's error text
+    expect(html).not.toContain('EAAsecrettoken')
+  })
+
+  it('saves Meta error code, subcode and trace id with a failed template', async () => {
+    const f = fixture()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'This API is not supported for this WhatsApp Business Account.', code: 200, error_subcode: 2494049, fbtrace_id: 'Abc123' } }), { status: 400 })))
+    await saveWaConfig(f.env, { token: 't', phone_number_id: '111', waba_id: '222' })
+    await createTemplates(f.env, ['review_request'])
+    const s = await getSettings(f.env)
+    expect(s.wa_templates.review_request?.reason).toBe('This API is not supported for this WhatsApp Business Account. (code 200, subcode 2494049, trace Abc123)')
+  })
+})

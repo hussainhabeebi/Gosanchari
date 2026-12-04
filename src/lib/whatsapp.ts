@@ -45,7 +45,7 @@ export async function clearWaConfig(env: Env) {
 
 export const waReady = (cfg: WaConfig) => !!(cfg.token && cfg.phone_number_id)
 
-type GraphResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: number }
+type GraphResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: number; subcode?: number; trace?: string }
 
 export async function graph<T = Record<string, unknown>>(path: string, token: string, init: { method?: string; body?: unknown; headers?: Record<string, string>; raw?: BodyInit } = {}): Promise<GraphResult<T>> {
   const r = await fetch(path.startsWith('http') ? path : `${GRAPH}/${path.replace(/^\//, '')}`, {
@@ -55,8 +55,8 @@ export async function graph<T = Record<string, unknown>>(path: string, token: st
     signal: AbortSignal.timeout(15_000),
   }).catch((e: unknown) => e as Error)
   if (r instanceof Error) return { ok: false, error: r.name === 'TimeoutError' ? 'Meta did not respond in time' : r.message }
-  const j = (await r.json().catch(() => ({}))) as T & { error?: { message?: string; error_user_msg?: string; error_user_title?: string; code?: number } }
-  if (!r.ok || j.error) return { ok: false, error: j.error?.error_user_msg || j.error?.message || `HTTP ${r.status}`, code: j.error?.code }
+  const j = (await r.json().catch(() => ({}))) as T & { error?: { message?: string; error_user_msg?: string; error_user_title?: string; code?: number; error_subcode?: number; fbtrace_id?: string } }
+  if (!r.ok || j.error) return { ok: false, error: j.error?.error_user_msg || j.error?.message || `HTTP ${r.status}`, code: j.error?.code, subcode: j.error?.error_subcode, trace: j.error?.fbtrace_id }
   return { ok: true, data: j }
 }
 
@@ -205,7 +205,7 @@ export async function createTemplates(env: Env, kinds: WaTemplateKind[] = TEMPLA
       infos[kind] = { name, status: 'PENDING', params, document, hash, created_at: new Date().toISOString() }
       out.push({ kind, ok: true, message: `${name} already exists — status will refresh` })
     } else {
-      infos[kind] = { name, status: 'ERROR', params, document, hash, reason: r.error.slice(0, 300), created_at: new Date().toISOString() }
+      infos[kind] = { name, status: 'ERROR', params, document, hash, reason: `${r.error.slice(0, 240)}${r.code ? ` (code ${r.code}${r.subcode ? `, subcode ${r.subcode}` : ''}${r.trace ? `, trace ${r.trace}` : ''})` : ''}`, created_at: new Date().toISOString() }
       out.push({ kind, ok: false, message: r.error })
     }
   }
@@ -254,3 +254,41 @@ export function approvedTemplate(s: Settings, kind: WaTemplateKind): { name: str
 
 /** Template parameters must be single-line and not empty. */
 export const paramValue = (v: unknown) => String(v ?? '').replace(/[\t\n\r]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, 900) || '-'
+
+export interface WaProbe { label: string; ok: boolean; detail: string }
+
+/**
+ * Admin diagnostic: read-only GET calls that show what Meta allows this token to do with the saved WhatsApp account,
+ * with Meta's full error (code, subcode, type, trace id). Creates and changes nothing. Never returns the token.
+ */
+export async function diagnoseWa(cfg: WaConfig): Promise<WaProbe[]> {
+  const probes: [string, string][] = [
+    ['Token: app, type, expiry, permissions', `debug_token?input_token=${encodeURIComponent(cfg.token)}`],
+    ['Phone number', `${cfg.phone_number_id}?fields=display_phone_number,verified_name,platform_type,status`],
+    ['WhatsApp Business Account: name', `${cfg.waba_id}?fields=id,name`],
+    ['WhatsApp Business Account: review, verification, ownership', `${cfg.waba_id}?fields=account_review_status,business_verification_status,ownership_type,message_template_namespace,currency`],
+    ['Numbers in this WhatsApp Business Account', `${cfg.waba_id}/phone_numbers?fields=id,display_phone_number,platform_type`],
+    ['Read templates', `${cfg.waba_id}/message_templates?fields=name,status&limit=5`],
+    ['Apps subscribed to this account', `${cfg.waba_id}/subscribed_apps`],
+  ]
+  const out: WaProbe[] = []
+  for (const [label, path] of probes) {
+    try {
+      const r = await fetch(`${GRAPH}/${path}`, { headers: { Authorization: `Bearer ${cfg.token}` }, signal: AbortSignal.timeout(15_000) })
+      let j: any = {}
+      try { j = await r.json() } catch { /* not JSON */ }
+      if (label.startsWith('Token') && j?.data) {
+        const d = j.data
+        j = { app_id: d.app_id, application: d.application, type: d.type, is_valid: d.is_valid, expires_at: d.expires_at, scopes: d.scopes, granular_scopes: d.granular_scopes, error: d.error }
+      }
+      const ok = r.ok && !j?.error
+      const detail = JSON.stringify(ok ? j : { http: r.status, ...(j?.error ?? {}) }).split(cfg.token).join('[token]').slice(0, 1200)
+      out.push({ label, ok, detail })
+    } catch (e) {
+      out.push({ label, ok: false, detail: e instanceof Error ? e.name : 'network error' })
+    }
+  }
+  console.log('WhatsApp diagnostic', JSON.stringify(out.map((x) => [x.label, x.ok])))
+  return out
+}
+

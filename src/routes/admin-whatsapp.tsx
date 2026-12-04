@@ -14,7 +14,7 @@ import { maskKey } from '../lib/gemini'
 import { normalizePhone, randomToken, str } from '../lib/util'
 import {
   approvedTemplate, clearWaConfig, sampleVoucherPdf, connectWebhook, createTemplates, paramValue, refreshTemplateStatus, SAMPLE_VARS, saveWaConfig, templateBody,
-  TEMPLATE_KINDS, testWaConfig, waConfig, waReady, type WaPhoneInfo,
+  TEMPLATE_KINDS, testWaConfig, diagnoseWa, waConfig, waReady, type WaPhoneInfo,
 } from '../lib/whatsapp'
 import { form, redirectMsg } from './helpers'
 
@@ -98,6 +98,7 @@ whatsappAdminRoutes.get(BASE, requirePerm('manage_settings'), async (c) => {
         <div class="row">
           <form method="post" action={`${BASE}/templates`}><button class="btn" disabled={!waReady(cfg) || !cfg.waba_id}>Create / update all templates in Meta</button></form>
           <form method="post" action={`${BASE}/refresh`}><button class="btn btn-outline" disabled={!waReady(cfg) || !cfg.waba_id}>Refresh approval status</button></form>
+          {waReady(cfg) && cfg.waba_id && <a class="btn btn-outline" href={`${BASE}/diagnose`}>Check the WhatsApp account with Meta</a>}
         </div>
       </section>
 
@@ -193,6 +194,31 @@ whatsappAdminRoutes.post(`${BASE}/templates`, requirePerm('manage_settings'), as
   return redirectMsg(c, `${BASE}#templates`, failed.length
     ? { ok: `${results.length - failed.length} template(s) created or already there.`, err: failed.map((r) => `${LABELS[r.kind]}: ${r.message}`).join(' · ').slice(0, 600) }
     : { ok: 'All templates sent to Meta for approval. Status updates here automatically; use “Refresh approval status” to check now.' })
+})
+
+/** Read-only: what Meta allows the saved token to do with the saved account, with Meta's full error details. */
+whatsappAdminRoutes.get(`${BASE}/diagnose`, requirePerm('manage_settings'), async (c) => {
+  const cfg = await waConfig(c.env)
+  if (!waReady(cfg) || !cfg.waba_id) return redirectMsg(c, BASE, { err: 'Connect WhatsApp first.' })
+  const probes = await diagnoseWa(cfg)
+  const s = await getSettings(c.env)
+  const lastErrors = TEMPLATE_KINDS.map((k) => s.wa_templates?.[k]).filter((x) => x?.reason).map((x) => `${x!.name}: ${x!.reason} (${x!.created_at ?? ''})`)
+  return page(c, { title: 'WhatsApp check', area: 'admin', active: 'whatsapp' }, (
+    <div class="stack-lg">
+      <h1>WhatsApp account check</h1>
+      <p class="small muted">Read-only questions to Meta with the saved access token. Nothing is created or changed. Phone number ID {cfg.phone_number_id} · WhatsApp Business Account ID {cfg.waba_id}.</p>
+      <section class="card stack">
+        {probes.map((p) => (
+          <div class="stack">
+            <strong>{p.ok ? '✓' : '✗'} {p.label}</strong>
+            <pre class="small" style="white-space:pre-wrap;word-break:break-all">{p.detail}</pre>
+          </div>
+        ))}
+      </section>
+      {lastErrors.length > 0 && <section class="card stack"><h2>Last template errors saved</h2>{lastErrors.map((e) => <p class="small">{e}</p>)}</section>}
+      <p><a href={BASE}>← Back to WhatsApp</a></p>
+    </div>
+  ))
 })
 
 whatsappAdminRoutes.post(`${BASE}/refresh`, requirePerm('manage_settings'), async (c) => {
