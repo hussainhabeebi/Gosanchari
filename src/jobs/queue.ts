@@ -2,9 +2,13 @@
 
 import type { Env, JobMessage } from '../env'
 import { buildQuoteExplainer, checkReview, enrichProperty, extractGuestPrefs, followupDraft, processEnquiryAI, refreshReviewSummary, reviewReplyDraft } from '../lib/assist'
-import { aiImageTags, aiTranscribe, detectLanguage } from '../lib/ai'
+import { aiImageTags, aiPhotoInsight, aiTranscribe, detectLanguage } from '../lib/ai'
+import { PHOTO_CATEGORIES } from '../lib/catalog'
+import { FACILITIES } from '../lib/search'
 import { first, notifyStaff, run } from '../lib/db'
 import { sendWhatsApp } from '../lib/integrations'
+import { getSettings } from '../lib/settings'
+import { approvedTemplate, paramValue } from '../lib/whatsapp'
 import { embedProperty, syncContentKb, syncPropertyKb } from '../lib/properties'
 import type { MessageRow, ReviewRow } from '../lib/types'
 
@@ -23,7 +27,23 @@ export async function runJob(env: Env, job: JobMessage): Promise<void> {
       if (!ph || ph.r2_key.startsWith('http')) return
       const obj = await env.MEDIA.get(ph.r2_key)
       if (!obj) return
-      const tags = await aiImageTags(env, await obj.arrayBuffer(), PHOTO_TAGS)
+      const buf = await obj.arrayBuffer()
+      // Gemini (when set up): section, alt text, amenities and cover score in one look. Otherwise Workers AI tags.
+      const ins = await aiPhotoInsight(env, buf, obj.httpMetadata?.contentType ?? '', PHOTO_CATEGORIES, Object.keys(FACILITIES))
+      if (ins) {
+        // Photos nobody sorted (imported from a website) move to the AI's section; rooms need a room category, so stay put.
+        await run(
+          env,
+          `UPDATE property_photos SET ai_tags = ?, ai_category = ?, ai_caption = ?, ai_score = ?,
+             caption = COALESCE(NULLIF(caption, ''), ?),
+             category = CASE WHEN auto_sort = 1 AND ? IS NOT NULL AND ? != 'room' THEN ? ELSE category END,
+             auto_sort = 0
+           WHERE id = ?`,
+          JSON.stringify(ins.tags), ins.category, ins.caption, ins.score, ins.caption, ins.category, ins.category, ins.category, ph.id,
+        )
+        return
+      }
+      const tags = await aiImageTags(env, buf, PHOTO_TAGS)
       if (tags) await run(env, 'UPDATE property_photos SET ai_tags = ? WHERE id = ?', JSON.stringify(tags), ph.id)
       return
     }
@@ -68,7 +88,12 @@ export async function runJob(env: Env, job: JobMessage): Promise<void> {
     case 'sync_kb':
       return job.what === 'property' && job.id ? syncPropertyKb(env, job.id) : syncContentKb(env)
     case 'whatsapp': {
-      const r = await sendWhatsApp(env, job.to, job.text, job.template ? { name: job.template, params: job.params ?? [] } : undefined)
+      let template = job.template ? { name: job.template, params: job.params ?? [] } : undefined
+      if (!template && job.audience === 'staff') {
+        const t = approvedTemplate(await getSettings(env), 'staff_alert')
+        if (t) template = { name: t.name, params: [paramValue(job.text)] }
+      }
+      const r = await sendWhatsApp(env, job.to, job.text, template, job.document)
       if (!r.ok) throw new Error(`WhatsApp send failed: ${r.error}`)
       return
     }

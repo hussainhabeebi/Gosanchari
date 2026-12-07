@@ -14,7 +14,7 @@ export type JobMessage =
   | { type: 'review_reply_draft'; reviewId: number }
   | { type: 'review_summary'; propertyId: number }
   | { type: 'sync_kb'; what: 'property' | 'content'; id?: number }
-  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[] }
+  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[]; document?: { link: string; filename: string }; audience?: 'staff' }
 
 export interface Env {
   DB: D1Database
@@ -32,6 +32,8 @@ export interface Env {
   /** Deployment version (wrangler [version_metadata]); used to version long-cached asset URLs. */
   CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string }
 
+  /** Set only after approved privacy disclosure and GA4 Enhanced Measurement review. */
+  GA4_READINESS?: string
   ENVIRONMENT: string
   SITE_URL: string
   AI_GATEWAY_ID: string
@@ -43,11 +45,20 @@ export interface Env {
   WHATSAPP_PHONE_NUMBER_ID?: string
   WHATSAPP_VERIFY_TOKEN?: string
   WHATSAPP_APP_SECRET?: string
+  /** WhatsApp Business Account ID (for creating message templates). Can also be saved in Admin → WhatsApp. */
+  WHATSAPP_BUSINESS_ACCOUNT_ID?: string
   RESEND_API_KEY?: string
   GOOGLE_CLIENT_ID?: string
   GOOGLE_CLIENT_SECRET?: string
   /** One-time code for /setup (creating the first admin). Set it in the dashboard, use it once, then delete it. */
   SETUP_CODE?: string
+  /** PhonePe payment links (Cloudflare secrets). PHONEPE_ENV: 'sandbox' (Test Mode) or 'production'. */
+  PHONEPE_ENV?: string
+  PHONEPE_CLIENT_ID?: string
+  PHONEPE_CLIENT_SECRET?: string
+  PHONEPE_CLIENT_VERSION?: string
+  PHONEPE_WEBHOOK_USERNAME?: string
+  PHONEPE_WEBHOOK_PASSWORD?: string
 }
 
 export interface SessionUser {

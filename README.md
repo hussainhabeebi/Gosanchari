@@ -46,15 +46,31 @@ Phone-OTP login shows the code on screen when WhatsApp isn't configured (develop
 | Admin | admin@gosanchari.com |
 | Manager | manager@gosanchari.com |
 | Sales | priya@gosanchari.com, arjun@gosanchari.com |
-| Accounts | accounts@gosanchari.com |
+| Data Entry (stored role `accounts`) | accounts@gosanchari.com |
 
 Guests log in with any phone number (OTP). Demo quote link: `/q/demo-quote-token-1234567890`.
 
 **Booking confirmation voucher (after the advance payment):** a quotation is not a confirmation. Once the guest's advance is recorded on the booking, staff fill in the kids' ages and any remarks and click *Send voucher for admin approval*. Admins approve it in *Bookings → Voucher approvals*, adding their own remarks, or send it back with a reason. The approved voucher, headed **Booking Confirmed**, appears in the requesting staff member's *Bookings → My vouchers* (and on WhatsApp) with a PDF download. It shows the guest, kids' ages, resort name, contact number and location, dates, room categories, amenities, payments, total, advance paid, the balance payable at check-in, and all remarks. Approved vouchers are frozen snapshots; to change one, send an updated voucher for approval. Only admins can approve by default (*Approve booking confirmation vouchers* in Staff & roles).
 
+**WhatsApp set-up (Admin → WhatsApp):** paste the access token and phone number ID (plus the App secret) and click *Save & connect* — the WhatsApp Business Account is found, the app is subscribed and the webhook is connected for you. *Create / update all templates in Meta* then creates every message template (guest reminders, voucher PDF with a Document header, availability check, staff alerts, login OTP); approval status updates by webhook, daily, or with *Refresh*. Each notification can be switched on/off, edited with a live preview, and test-sent. Credentials are stored privately in KV; the `WHATSAPP_*` Worker secrets (and `WHATSAPP_BUSINESS_ACCOUNT_ID`) still work as a fallback. Staff alerts use the approved staff template so they arrive even outside WhatsApp's 24-hour window.
+
+**Automatic guest & resort messages (WhatsApp):**
+- *Check with resort* (`/staff/availability-check`, staff and admins): enter property, check-in / check-out, adults, kids, kids' ages, rooms and remarks, then *Check availability*. The request goes to the resort's contact number on WhatsApp and to its email addresses (Properties → Contact details); the owner's WhatsApp (Settings) and admins get a copy. Record the resort's answer on the same page.
+- When an admin approves a booking voucher (*Voucher approvals*) or a quotation confirmation (*Booking Approvals*), the guest gets the **Booking Confirmed** voucher as a PDF on WhatsApp, with a private link to view it online (`/v/<token>`). Staff can resend it from the booking / request page.
+- 07:00 IST on the check-in day: a good-morning reminder with check-in time, map and resort contact.
+- 19:00 IST on the check-in day: "Is the room okay and is everything fine with your stay?".
+- 19:00 IST on the check-out day: thank-you message with the property's **Google review link** (Properties → Location → *Google review link*; falls back to the website review page).
+- Each message goes out once (`guest_journey_messages`). Texts are editable in *Admin → Settings → WhatsApp → Automatic guest & resort messages*. WhatsApp only lets a business start a conversation with a Meta-approved template, so create templates in Meta Business Manager and enter their names there (the voucher template needs a *Document* header); without a name, plain text is sent, which only reaches people who messaged you in the last 24 hours.
+
 **B2B partner portal (travel agents, ₹2,000/month):** agents sign up at `/b2b/register` (or an admin adds them in *Customers → B2B partners*) and log in at `/b2b/login` (*Portal Login → Travel Agent Login*). They see properties only while their account is **approved** and **paid up to today**. Payments are collected offline (UPI / bank) and recorded by an admin on the partner's page (*Record subscription payment*), which extends *paid until* by whole months; a renewal before expiry continues from the current end date, and the latest payment can be undone. For each partner the admin chooses the monthly fee, **which properties** they see (all live properties, or ticked ones), **which prices** (none, website, agent/staff or net/B2B rates), whether resort contacts are shown, and can suspend the account or log it out of all devices. Partners have their own login table and cookie, so a partner account can never open staff or guest pages. Admin access needs the *Manage B2B partners* permission (admins only by default).
 
 **Combining room categories in one quote option:** under *Rooms*, click *+ Add another room category* (e.g. 4 Standard Non-AC + 2 Standard AC = 6 rooms). Each category is priced by its own rates and GST slab and the option shows the combined total. Guests are shared across the rooms, and the discount is checked against the combined Staff Rate floor. Converting such a quote makes one booking for the combined price and also reserves the extra categories' rooms (released if the booking is cancelled). To change a combined booking's dates, cancel it and send a new quote.
+
+**Sharing properties with external services (e.g. LeadVyne):** *Admin → API & integrations* (needs *Manage settings*). Two ways to connect:
+- **Push:** enter the service's endpoint URL and API token. We POST `{ "source": "gosanchari", "event": "properties.sync", "properties": [...] }` (batches of 20) with `Authorization: Bearer <token>` or `X-API-Key: <token>`. Send all or one property on demand, and optionally every day at 07:00 IST.
+- **Pull:** create an API key and give the service `GET /api/v1/properties` (`?page`, `?limit` ≤ 50, `?destination`, `?updated_since`) and `GET /api/v1/properties/<id or slug>`, called with `Authorization: Bearer <key>`. Keys are stored hashed and can be revoked.
+
+Each property includes prices (from-price, per-room base/weekend/extra-guest rates, upcoming season rates), absolute photo URLs (cover, gallery, per room), videos, location (address, lat/lng, map link), rooms, facilities, meal plans, dining, policies, add-ons and the stay page link. Only live properties are shared, and never owner contacts, B2B net/staff rates, commission or internal notes.
 
 **Booking flow:** enquiry → staff quote (WhatsApp link) → guest clicks *Accept* → staff get an alert and a task →
 *Convert to booking* (confirms it, blocks the rooms and sends the guest a WhatsApp confirmation) → staff *Record payment* on the booking.
@@ -64,7 +80,7 @@ npm test          # unit tests: pricing, coupons, GST, SQL guard, search parsing
 npm run typecheck
 ```
 
-Trigger cron jobs locally: `curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=30+1+*+*+*"` (daily) or `cron=30+2+*+*+1` (weekly).
+Trigger cron jobs locally: `curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=30+1+*+*+*"` (daily), `cron=30+13+*+*+*` (evening guest messages) or `cron=30+2+*+*+1` (weekly).
 
 ## Deploy to Cloudflare
 
@@ -190,6 +206,6 @@ Ask AI safety:
 | Admin | Everything |
 | Manager | Everything except staff management and settings; 15% discount limit |
 | Sales | Enquiries, quotes and bookings; no net rates; 5% discount limit |
-| Accounts | Payments, refunds, reports |
+| Data Entry (stored role `accounts`, formerly Accounts) | B2B rates page (view, enter, edit), plus the former Accounts access: payments, refunds, reports |
 
-Admins can change these defaults in *Admin → Staff & roles*. Discounts above a staff member's limit wait for approval in *All quotations*. Cancellations and date changes by staff without the approval permission become requests. Price changes, discounts, cancellations, refunds, deletions, exports, logins and settings changes go to the activity log.
+Admins can change these defaults in *Admin → Staff & roles*, including the three B2B rate permissions (view, enter new, change existing) used by *Properties → B2B rates*. Give every staff member their own login there; never share the admin login. Discounts above a staff member's limit wait for approval in *All quotations*. Cancellations and date changes by staff without the approval permission become requests. Price changes, discounts, cancellations, refunds, deletions, exports, logins and settings changes go to the activity log.

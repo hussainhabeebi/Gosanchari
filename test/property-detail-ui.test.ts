@@ -59,7 +59,10 @@ describe('public property detail UI', () => {
       }
       expect(html).not.toContain('action="/saved/' + property.id + '"')
       expect(html).toContain('For a personalised offer, fill in your details below and enquire.')
-      expect(html.slice(html.indexOf('class="prop-layout"'), html.indexOf('<h2>Similar properties</h2>') > 0 ? html.indexOf('<h2>Similar properties</h2>') : html.length)).not.toContain('class="price"')
+      // Guests see each room's Direct (guest) rate; internal Staff/B2B rates never appear to them.
+      const layout = html.slice(html.indexOf('class="prop-layout"'), html.indexOf('<h2>Similar properties</h2>') > 0 ? html.indexOf('<h2>Similar properties</h2>') : html.length)
+      expect(layout).toContain('class="price"')
+      expect(layout).not.toContain('Staff rate')
       expect(html).not.toContain('/ night onwards')
       expect(html).not.toContain('<h2>Availability</h2>')
       expect(html).not.toContain('avail-cal')
@@ -126,6 +129,21 @@ describe('public property detail UI', () => {
       for(const marker of ['STORED_EN_FIRST','STORED_EN_SECOND','STORED_ML_FIRST','STORED_ML_SECOND']) expect(about).not.toContain(marker)
       expect(JSON.stringify(db.prepare('SELECT * FROM properties WHERE id=?').get(property.id))).toBe(before)
     }finally{db.close()}
+  })
+
+  it('lets guests share the stay and a room page on WhatsApp or by link', async () => {
+    const { db, property, env, app } = fixture(['common'])
+    try {
+      const html = await (await app.request('http://localhost/stay/' + property.slug, {}, env)).text()
+      const url = 'http://localhost/stay/' + property.slug
+      expect(html).toContain('data-share="' + url + '"')
+      expect(html).toContain('href="https://wa.me/?text=')
+      expect(html).toContain(encodeURIComponent(url))
+      const room = db.prepare('SELECT id FROM rooms WHERE property_id=? AND active=1 ORDER BY id LIMIT 1').get(property.id) as { id: number }
+      const roomHtml = await (await app.request(url + '/room/' + room.id, {}, env)).text()
+      expect(roomHtml).toContain('data-share="' + url + '/room/' + room.id + '"')
+      expect(roomHtml).toContain('Share on WhatsApp')
+    } finally { db.close() }
   })
 
 })
