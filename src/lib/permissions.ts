@@ -29,6 +29,7 @@ export interface Permissions {
   export_data: boolean
   ask_ai: boolean
   view_activity: boolean
+  manage_b2b: boolean
 }
 
 export type PermissionKey = keyof Permissions
@@ -58,6 +59,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   export_data: 'Export data',
   ask_ai: 'Use Ask AI (business questions)',
   view_activity: 'See the activity log',
+  manage_b2b: 'Manage B2B partners (logins, property access, subscriptions)',
 }
 
 const none: Permissions = {
@@ -85,6 +87,7 @@ const none: Permissions = {
   export_data: false,
   ask_ai: false,
   view_activity: false,
+  manage_b2b: false,
 }
 
 export const DEFAULT_PERMISSIONS: Record<Role, Permissions> = {

@@ -1,4 +1,5 @@
 import type { Role } from './lib/permissions'
+import type { B2bAgent } from './lib/b2b'
 
 export type JobMessage =
   | { type: 'enquiry_ai'; enquiryId: number }
@@ -60,5 +61,5 @@ export interface SessionUser {
 
 export type AppEnv = {
   Bindings: Env
-  Variables: { secureHeadersNonce?: string; user: SessionUser | null; sessionToken: string | null }
+  Variables: { secureHeadersNonce?: string; user: SessionUser | null; sessionToken: string | null; agent: B2bAgent }
 }

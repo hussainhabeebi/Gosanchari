@@ -26,6 +26,8 @@ import { voucherRoutes } from './routes/vouchers'
 import { propertyEditorRoutes } from './routes/admin-properties'
 import { wizardRoutes } from './routes/admin-wizard'
 import { admin2Routes } from './routes/admin2'
+import { b2bRoutes } from './routes/b2b'
+import { adminB2bRoutes } from './routes/admin-b2b'
 import { webhookRoutes } from './routes/webhooks'
 import { handleQueue } from './jobs/queue'
 import { handleScheduled } from './jobs/cron'
@@ -107,6 +109,8 @@ app.route('/', contactRoutes)
 app.route('/', confirmationRoutes)
 app.route('/', voucherRoutes)
 app.route('/', admin2Routes)
+app.route('/', b2bRoutes)
+app.route('/', adminB2bRoutes)
 app.route('/', publicRoutes)
 
 app.notFound((c) =>

@@ -105,6 +105,7 @@ const ADMIN_NAV: { key: string; href: string; label: string; perm: keyof Permiss
   { key: 'voucher-approvals', href: '/admin/vouchers', label: 'Voucher approvals', perm: 'approve_vouchers' },
   { key: 'payments', href: '/admin/payments', label: 'Payments & refunds', perm: 'manage_payments' },
   { key: 'all-guests', href: '/admin/guests', label: 'All guests', perm: 'manage_guests' },
+  { key: 'b2b', href: '/admin/b2b', label: 'B2B partners', perm: 'manage_b2b' },
   { key: 'staff', href: '/admin/staff', label: 'Staff & roles', perm: 'manage_staff' },
   { key: 'reports', href: '/admin/reports', label: 'Reports', perm: 'view_reports' },
   { key: 'ask', href: '/admin/ask', label: 'Ask AI', perm: 'ask_ai' },
@@ -169,6 +170,7 @@ const NAV_GROUPS: NavGroup[] = [
   { label: 'Customers', icon: 'people', items: [
     { key: 'guests', href: '/staff/guests', label: 'Guests', perm: 'manage_enquiries' },
     { key: 'all-guests', href: '/admin/guests', label: 'All guests', perm: 'manage_guests' },
+    { key: 'b2b', href: '/admin/b2b', label: 'B2B partners', perm: 'manage_b2b' },
   ] },
   { label: 'Offers & Packages', icon: 'offer', items: [{ key: 'offers', href: '/admin/offers', label: 'Offers & coupons', perm: 'manage_offers' }] },
   { label: 'Reviews', icon: 'star', items: [{ key: 'reviews', href: '/admin/reviews', label: 'Reviews', perm: 'manage_reviews' }] },
@@ -275,7 +277,7 @@ const TopBar: FC<{ user: SessionUser | null; settings: Settings; nav?: PageOpts[
             </form>
           </>
         ) : (
-          <details class="nav-dropdown portal-dropdown"><summary class="btn btn-sm">Portal Login ⌄</summary><div class="nav-panel"><a href="/login?next=%2Fmy"><strong>Guest Login</strong><small>For travel agents &amp; guests</small></a><a href="/login?tab=email&amp;next=%2Fstaff"><strong>Staff Login</strong><small>For team members</small></a></div></details>
+          <details class="nav-dropdown portal-dropdown"><summary class="btn btn-sm">Portal Login ⌄</summary><div class="nav-panel"><a href="/login?next=%2Fmy"><strong>Guest Login</strong><small>For guests</small></a><a href="/b2b/login"><strong>Travel Agent Login</strong><small>Partner subscription</small></a><a href="/login?tab=email&amp;next=%2Fstaff"><strong>Staff Login</strong><small>For team members</small></a></div></details>
         )}
         <a class="btn btn-sm btn-wa" href={`https://wa.me/${settings.business.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noopener">
           WhatsApp
