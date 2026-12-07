@@ -31,6 +31,8 @@ import { whatsappAdminRoutes } from './routes/admin-whatsapp'
 import { propertyEditorRoutes } from './routes/admin-properties'
 import { wizardRoutes } from './routes/admin-wizard'
 import { admin2Routes } from './routes/admin2'
+import { b2bRoutes } from './routes/b2b'
+import { adminB2bRoutes } from './routes/admin-b2b'
 import { webhookRoutes } from './routes/webhooks'
 import { apiRoutes } from './routes/api'
 import { integrationRoutes } from './routes/admin-integrations'
@@ -139,6 +141,8 @@ app.route('/', availabilityCheckRoutes)
 app.route('/', whatsappAdminRoutes)
 app.route('/', admin2Routes)
 app.route('/', integrationRoutes)
+app.route('/', b2bRoutes)
+app.route('/', adminB2bRoutes)
 app.route('/', publicRoutes)
 
 app.notFound((c) =>

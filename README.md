@@ -62,6 +62,8 @@ Guests log in with any phone number (OTP). Demo quote link: `/q/demo-quote-token
 - 19:00 IST on the check-out day: thank-you message with the property's **Google review link** (Properties → Location → *Google review link*; falls back to the website review page).
 - Each message goes out once (`guest_journey_messages`). Texts are editable in *Admin → Settings → WhatsApp → Automatic guest & resort messages*. WhatsApp only lets a business start a conversation with a Meta-approved template, so create templates in Meta Business Manager and enter their names there (the voucher template needs a *Document* header); without a name, plain text is sent, which only reaches people who messaged you in the last 24 hours.
 
+**B2B partner portal (travel agents, ₹2,000/month):** agents sign up at `/b2b/register` (or an admin adds them in *Customers → B2B partners*) and log in at `/b2b/login` (*Portal Login → Travel Agent Login*). They see properties only while their account is **approved** and **paid up to today**. Payments are collected offline (UPI / bank) and recorded by an admin on the partner's page (*Record subscription payment*), which extends *paid until* by whole months; a renewal before expiry continues from the current end date, and the latest payment can be undone. For each partner the admin chooses the monthly fee, **which properties** they see (all live properties, or ticked ones), **which prices** (none, website, agent/staff or net/B2B rates), whether resort contacts are shown, and can suspend the account or log it out of all devices. Partners have their own login table and cookie, so a partner account can never open staff or guest pages. Admin access needs the *Manage B2B partners* permission (admins only by default).
+
 **Combining room categories in one quote option:** under *Rooms*, click *+ Add another room category* (e.g. 4 Standard Non-AC + 2 Standard AC = 6 rooms). Each category is priced by its own rates and GST slab and the option shows the combined total. Guests are shared across the rooms, and the discount is checked against the combined Staff Rate floor. Converting such a quote makes one booking for the combined price and also reserves the extra categories' rooms (released if the booking is cancelled). To change a combined booking's dates, cancel it and send a new quote.
 
 **Sharing properties with external services (e.g. LeadVyne):** *Admin → API & integrations* (needs *Manage settings*). Two ways to connect:
@@ -145,6 +147,8 @@ The editor is split into sections. Sections 1–10 are filled in first; sections
 | 4 | Enquiry form | `/enquiry` (`?offer=CODE`) | public.tsx |
 | 5–6 | *(No online checkout — removed.)* Invoice and calendar file for confirmed stays | `/invoice/:code`, `/booking/:code/calendar.ics` | booking-docs.ts |
 | 7 | Login / sign up / Google / forgot password | `/login`, `/signup`, `/auth/google`, `/forgot` | auth.tsx |
+| — | B2B partner portal: login, sign-up, properties, account & subscription | `/b2b…` | b2b.tsx, `src/lib/b2b.ts` |
+| — | Admin: B2B partners (approve, access, prices, payments) | `/admin/b2b` | admin-b2b.tsx |
 | 8 | Offers | `/offers` | public.tsx |
 | 9 | About / Contact / Policies | `/about`, `/contact`, `/policies/:kind` | public.tsx |
 | 10–17 | My trips, stays confirmed by the team, enquiries & quotes, saved, review, profile | `/my…` | guest.tsx |

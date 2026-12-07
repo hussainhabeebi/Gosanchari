@@ -36,6 +36,7 @@ export interface Permissions {
   create_b2b_rates: boolean
   edit_b2b_rates: boolean
   manage_blog: boolean
+  manage_b2b: boolean
 }
 
 export type PermissionKey = keyof Permissions
@@ -69,6 +70,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   create_b2b_rates: 'B2B rates page: enter new B2B rates (fill in blank rates)',
   edit_b2b_rates: 'B2B rates page: change or clear existing B2B rates',
   manage_blog: 'Write, publish, unpublish and delete blog posts',
+  manage_b2b: 'Manage B2B partners (logins, property access, subscriptions)',
 }
 
 const none: Permissions = {
@@ -100,6 +102,7 @@ const none: Permissions = {
   create_b2b_rates: false,
   edit_b2b_rates: false,
   manage_blog: false,
+  manage_b2b: false,
 }
 
 export const DEFAULT_PERMISSIONS: Record<Role, Permissions> = {
