@@ -50,19 +50,19 @@ describe('Availability check with a resort', () => {
       [`room_${f.rid}`]: '2', [`room_${f.rid2}`]: '0', remarks: 'Honeymoon couple, early check-in',
     })
     expect(await f.location(r)).toContain('sent to Ice Hills Resort on WhatsApp and email (2)')
-    const toResort = f.sent.find((m) => m.to === '+91 94470 11111')
+    const toResort = f.sent.find((m) => m.to === '+919447011111')
     expect(toResort.text).toContain('Check-in: 24 Dec 2030')
     expect(toResort.text).toContain('Kids: 2 (age: 5, 8)')
     expect(toResort.text).toContain('Rooms: 2 × Standard AC')
     expect(toResort.text).not.toContain('Pool Villa')
     expect(toResort.text).toContain('Honeymoon couple, early check-in')
-    const copies = f.sent.filter((m) => m.to !== '+91 94470 11111').map((m) => m.to)
+    const copies = f.sent.filter((m) => m.to !== '+919447011111').map((m) => m.to)
     expect(copies).toContain('919999900000') // owner
     if (f.adminPhone) expect(copies).toContain(f.adminPhone.replace(/\D/g, ''))
     expect(new Set(copies).size).toBe(copies.length) // each number once
     const row = f.db.prepare('SELECT * FROM availability_checks').get() as any
     expect(row).toMatchObject({ property_id: f.pid, adults: 4, children: 2, kids_ages: '5, 8', rooms: '2 × Standard AC', status: 'sent' })
-    expect(JSON.parse(row.sent_to)).toEqual({ whatsapp: ['+91 94470 11111'], email: ['stay@icehills.test', 'owner@icehills.test'] })
+    expect(JSON.parse(row.sent_to)).toEqual({ whatsapp: ['+919447011111'], email: ['stay@icehills.test', 'owner@icehills.test'] })
 
     await f.post(f.sales, `/staff/availability-check/${row.id}`, { status: 'available', resort_reply: '2 rooms OK at 4200' })
     expect(f.db.prepare('SELECT status, resort_reply FROM availability_checks').get()).toEqual({ status: 'available', resort_reply: '2 rooms OK at 4200' })
@@ -81,6 +81,25 @@ describe('Availability check with a resort', () => {
     const full = await (await f.admin.request('http://localhost/staff/availability-check', {}, f.env)).text()
     expect(full).toContain('Rs.6500/-')
     expect(full).toContain('private%2Favail%2F1%2Fx.jpg')
+  })
+
+  it('sends to every number in the contact field, adding +91 where it is missing, tagged for delivery tracking', async () => {
+    const f = fixture()
+    f.db.prepare(`UPDATE properties SET contact = '{"phone":"94470 22222 / 0944 703 3333","email":""}', owner_email = NULL WHERE id = ?`).run(f.pid)
+    await f.post(f.sales, '/staff/availability-check', { property_id: String(f.pid), check_in: '2030-12-24', check_out: '2030-12-26', adults: '2' })
+    const toResort = f.sent.filter((m) => m.ref?.startsWith('avail:'))
+    expect(toResort.map((m) => m.to)).toEqual(['+919447022222', '+919447033333'])
+    // A number WhatsApp later reports as not delivered shows on the check with Meta's reason.
+    const code = toResort[0].ref.slice(6)
+    f.db.prepare("INSERT INTO whatsapp_log (to_phone, ref, wa_message_id, status, error) VALUES ('+919447022222', ?, 'wamid.A', 'failed', '(131026) Message undeliverable')").run(`avail:${code}`)
+    const page = await (await f.sales.request('http://localhost/staff/availability-check', {}, f.env)).text()
+    expect(page).toContain('WhatsApp to +919447022222: NOT delivered – (131026) Message undeliverable')
+  })
+
+  it('explains a contact number that is not a valid mobile number', async () => {
+    const f = fixture()
+    f.db.prepare(`UPDATE properties SET contact = '{"phone":"12345","email":""}', owner_email = NULL WHERE id = ?`).run(f.pid)
+    expect(await f.location(await f.post(f.sales, '/staff/availability-check', { property_id: String(f.pid), check_in: '2030-12-24', check_out: '2030-12-26', adults: '2' }))).toContain('"12345" is not a valid mobile number')
   })
 
   it('refuses wrong dates and resorts without any contact', async () => {

@@ -33,14 +33,14 @@ export const JOURNEY_LABELS: Record<JourneyKind, string> = {
 type Vars = Record<string, string | number | null | undefined>
 
 /** Queue one automatic WhatsApp message (text, or Meta template when one is configured). Returns the text sent. */
-export async function sendJourneyMessage(env: Env, kind: JourneyKind, to: string, vars: Vars, opts: { document?: { link: string; filename: string }; settings?: Settings } = {}): Promise<string> {
+export async function sendJourneyMessage(env: Env, kind: JourneyKind, to: string, vars: Vars, opts: { document?: { link: string; filename: string }; settings?: Settings; ref?: string } = {}): Promise<string> {
   const s = opts.settings ?? (await getSettings(env))
   const text = fillTemplate(s.whatsapp_templates[kind], vars)
   const t = approvedTemplate(s, kind)
   const params = t ? (t.params.length ? t.params : JOURNEY_PARAMS[kind]).map((k) => paramValue(vars[k])) : undefined
   // A template without a Document header cannot carry the PDF; its text then links to the voucher instead.
   const document = opts.document && (!t || t.document) ? opts.document : undefined
-  await enqueue(env, { type: 'whatsapp', to, text, ...(t ? { template: t.name, params } : {}), ...(document ? { document } : {}) })
+  await enqueue(env, { type: 'whatsapp', to, text, ...(t ? { template: t.name, params } : {}), ...(document ? { document } : {}), ...(opts.ref ? { ref: opts.ref } : {}) })
   return text
 }
 

@@ -5,7 +5,7 @@
 import type { Env } from '../env'
 import { getSettings } from './settings'
 import { GRAPH, waConfig, waReady } from './whatsapp'
-import { hmacHex, timingSafeEqual } from './util'
+import { hmacHex, normalizePhone, timingSafeEqual } from './util'
 
 // ---- Turnstile ----
 
@@ -45,7 +45,8 @@ export async function sendWhatsApp(
   template?: { name: string; params: string[]; lang?: string; copyCode?: string },
   document?: { link: string; filename: string },
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const phone = to.replace(/[^\d]/g, '')
+  // WhatsApp needs the country code: "94470 11111" or "094470 11111" → 919447011111.
+  const phone = (normalizePhone(to) ?? to).replace(/[^\d]/g, '')
   const cfg = await waConfig(env)
   if (!waReady(cfg)) {
     console.log(`[whatsapp:dry-run] to=${phone} text=${text}${document ? ` document=${document.link}` : ''}`)

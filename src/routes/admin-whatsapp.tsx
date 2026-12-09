@@ -6,12 +6,12 @@ import type { AppEnv } from '../env'
 import { page } from '../views/layout'
 import { Field } from '../views/components'
 import { requirePerm } from '../lib/auth'
-import { logActivity } from '../lib/db'
+import { all, logActivity } from '../lib/db'
 import { fillTemplate, sendWhatsApp } from '../lib/integrations'
 import { JOURNEY_LABELS } from '../lib/journey'
 import { getSettings, saveSetting, type JourneyKind, type Settings, type WaTemplateKind } from '../lib/settings'
 import { maskKey } from '../lib/gemini'
-import { normalizePhone, randomToken, str } from '../lib/util'
+import { fmtDateTime, normalizePhone, randomToken, str } from '../lib/util'
 import {
   approvedTemplate, clearWaConfig, sampleVoucherPdf, connectWebhook, createTemplates, paramValue, refreshTemplateStatus, SAMPLE_VARS, saveWaConfig, templateBody,
   TEMPLATE_KINDS, testWaConfig, diagnoseWa, waConfig, waReady, type WaPhoneInfo,
@@ -52,6 +52,8 @@ whatsappAdminRoutes.get(BASE, requirePerm('manage_settings'), async (c) => {
   const verify = cfg.verify_token || randomToken(16)
   const webhook = `${c.env.SITE_URL}/webhooks/whatsapp`
   const approved = TEMPLATE_KINDS.filter((k) => approvedTemplate(s, k)).length
+  const recent = await all<{ to_phone: string; ref: string | null; template: string | null; status: string; error: string | null; created_at: string; updated_at: string }>(c.env,
+    'SELECT to_phone, ref, template, status, error, created_at, updated_at FROM whatsapp_log ORDER BY id DESC LIMIT 40').catch(() => [])
   return page(c, { title: 'WhatsApp', area: 'admin', active: 'whatsapp' }, (
     <div class="stack-lg">
       <h1>WhatsApp</h1>
@@ -132,6 +134,24 @@ whatsappAdminRoutes.get(BASE, requirePerm('manage_settings'), async (c) => {
           <div class="sticky-actions"><button class="btn">Save messages</button></div>
         </section>
       </form>
+
+      <section class="card stack" id="log">
+        <h2>Recent messages sent</h2>
+        <p class="small muted">What WhatsApp reported for each message the website sent. “Not delivered” shows Meta’s reason (for example a wrong number, a number not on WhatsApp, or a message outside the 24-hour window without an approved template).</p>
+        {recent.length === 0 ? <p class="small muted">No messages recorded yet.</p> : (
+          <div class="table-wrap"><table class="table small">
+            <thead><tr><th>Time</th><th>To</th><th>What</th><th>Status</th></tr></thead>
+            <tbody>{recent.map((r) => (
+              <tr>
+                <td class="nowrap">{fmtDateTime(r.created_at)}</td>
+                <td class="nowrap">{r.to_phone}</td>
+                <td>{r.ref ?? r.template ?? 'text'}</td>
+                <td class={r.status === 'failed' ? 'error' : ''}>{r.status === 'failed' ? 'Not delivered' : r.status}{r.error ? ` – ${r.error}` : ''}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
 
       <section class="card stack" id="test">
         <h2>4. Send a test</h2>

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { whatsappAdminRoutes } from '../src/routes/admin-whatsapp'
 import { webhookRoutes } from '../src/routes/webhooks'
 import { hideRates } from '../src/lib/availability-replies'
+import { logSend, logStatus } from '../src/lib/walog'
 import { createTemplates, refreshTemplateStatus, saveWaConfig, templateBody, waConfig } from '../src/lib/whatsapp'
 import { getSettings, saveSetting } from '../src/lib/settings'
 import { morningJourney } from '../src/lib/journey'
@@ -266,3 +267,38 @@ describe('resort rates hidden from staff', () => {
   })
 }
 )
+
+describe('WhatsApp delivery log', () => {
+  it('records sends and Meta status updates, never moving backwards, with the failure reason', async () => {
+    const f = fixture()
+    await logSend(f.env, { to: '+919447011111', ref: 'avail:GS-AV-X', id: 'wamid.1' })
+    await logSend(f.env, { to: '+919447099999', ref: 'avail:GS-AV-X', error: 'Invalid parameter' })
+    await logStatus(f.env, { id: 'wamid.1', status: 'delivered' })
+    await logStatus(f.env, { id: 'wamid.1', status: 'sent' }) // late "sent" must not undo "delivered"
+    expect(f.db.prepare("SELECT status FROM whatsapp_log WHERE wa_message_id = 'wamid.1'").get()).toEqual({ status: 'delivered' })
+    await logStatus(f.env, { id: 'wamid.1', status: 'failed', errors: [{ code: 131047, title: 'Re-engagement message', message: 'Re-engagement message', error_data: { details: 'More than 24 hours have passed' } }] })
+    expect(f.db.prepare("SELECT status, error FROM whatsapp_log WHERE wa_message_id = 'wamid.1'").get()).toEqual({ status: 'failed', error: '(131047) Re-engagement message More than 24 hours have passed' })
+    expect(f.db.prepare("SELECT status, error FROM whatsapp_log WHERE to_phone = '+919447099999'").get()).toEqual({ status: 'failed', error: 'Invalid parameter' })
+  })
+
+  it('takes status updates from the webhook and shows them on the WhatsApp page', async () => {
+    const f = fixture()
+    fakeMeta()
+    await saveWaConfig(f.env, { token: 'T', phone_number_id: '111' })
+    await logSend(f.env, { to: '+919447011111', ref: 'avail:GS-AV-Y', id: 'wamid.9' })
+    const waits: Promise<unknown>[] = []
+    await f.app.request('https://gosanchari.test/webhooks/whatsapp', { method: 'POST', body: JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: '111' }, statuses: [{ id: 'wamid.9', status: 'failed', errors: [{ code: 131026, title: 'Message undeliverable' }] }] } }] }] }) }, f.env, { waitUntil: (p: Promise<unknown>) => waits.push(p), passThroughOnException() {} } as any)
+    await Promise.all(waits)
+    const html = await (await f.app.request('https://gosanchari.test/admin/whatsapp', {}, f.env)).text()
+    expect(html).toContain('Recent messages sent')
+    expect(html).toContain('Not delivered – (131026) Message undeliverable')
+  })
+
+  it('adds the country code to Indian numbers typed without it', async () => {
+    const f = fixture()
+    const meta = fakeMeta()
+    await saveWaConfig(f.env, { token: 'T', phone_number_id: '111' })
+    await runJob(f.env, { type: 'whatsapp', to: '094470 11111', text: 'hi' })
+    expect(meta.calls.find((c) => c.url.endsWith('/111/messages'))!.body.to).toBe('919447011111')
+  })
+})

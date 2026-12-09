@@ -13,13 +13,15 @@ import { sendEmail } from '../lib/integrations'
 import { sendJourneyMessage } from '../lib/journey'
 import { getSettings } from '../lib/settings'
 import { hideRates } from '../lib/availability-replies'
+import { phonesIn } from '../lib/walog'
 import type { Role } from '../lib/permissions'
-import { fmtDate, fmtDateTime, int, isDate, nightsBetween, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
+import { fmtDate, fmtDateTime, int, isDate, nightsBetween, normalizePhone, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
 import { form, redirectMsg } from './helpers'
 
 export const availabilityCheckRoutes = new Hono<AppEnv>()
 
 const BASE = '/staff/availability-check'
+const WA_STATUS: Record<string, string> = { accepted: 'sent to WhatsApp', sent: 'sent', delivered: 'delivered ✓✓', read: 'read ✓✓', failed: 'NOT delivered' }
 const STATUS_LABELS: [string, string][] = [['sent', 'Waiting for resort'], ['available', 'Available'], ['partial', 'Partly available'], ['not_available', 'Not available']]
 
 interface CheckRow {
@@ -50,6 +52,10 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
   const replies = checks.length
     ? await all<{ check_id: number; body: string; media_key: string | null; media_type: string | null; created_at: string }>(c.env,
       `SELECT check_id, body, media_key, media_type, created_at FROM availability_check_replies WHERE check_id IN (${placeholders(checks.length)}) ORDER BY id`, ...checks.map((x) => x.id))
+    : []
+  const delivery = checks.length
+    ? await all<{ ref: string; to_phone: string; status: string; error: string | null }>(c.env,
+      `SELECT ref, to_phone, status, error FROM whatsapp_log WHERE id IN (SELECT MAX(id) FROM whatsapp_log WHERE ref IN (${placeholders(checks.length)}) GROUP BY ref, to_phone)`, ...checks.map((x) => `avail:${x.code}`))
     : []
   // Resort rates in replies: only for roles allowed to see net rates.
   const showRates = u.role === 'admin' || (await permissionsFor(c.env, u.role)).view_net_rates
@@ -101,7 +107,10 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
           <Table head={['Ref', 'Property', 'Stay', 'Guests', 'Rooms', ...(everyone ? ['By'] : []), 'Resort answer']}>
             {checks.map((a) => (
               <tr>
-                <td>{a.code}<div class="muted small">{fmtDateTime(a.created_at)}</div></td>
+                <td>{a.code}<div class="muted small">{fmtDateTime(a.created_at)}</div>
+                  {delivery.filter((d) => d.ref === `avail:${a.code}`).map((d) => (
+                    <div class={`small ${d.status === 'failed' ? 'error' : 'muted'}`}>WhatsApp to {d.to_phone}: {WA_STATUS[d.status] ?? d.status}{d.error ? ` – ${d.error}` : ''}</div>
+                  ))}</td>
                 <td>{a.property_name}</td>
                 <td class="nowrap">{fmtDate(a.check_in)} → {fmtDate(a.check_out)}</td>
                 <td>{a.adults} adults{a.children ? `, ${a.children} kids${a.kids_ages ? ` (${a.kids_ages})` : ''}` : ''}</td>
@@ -160,9 +169,14 @@ availabilityCheckRoutes.post(BASE, requirePerm('manage_quotes'), async (c) => {
 
   // Where it goes: the resort's WhatsApp number and email addresses.
   const con = readContact(p.contact)
-  const resortPhone = (con.phone || p.owner_phone || '').trim()
+  const resortPhoneRaw = (con.phone || p.owner_phone || '').trim()
+  // The contact field is free text: it may hold two numbers, or a number without +91.
+  const resortPhones = phonesIn(resortPhoneRaw, normalizePhone)
+  const resortPhone = resortPhones[0] ?? ''
   const resortEmails = [...new Set([con.email, con.email2, p.owner_email].map((x) => (x ?? '').trim().toLowerCase()).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))]
-  if (!resortPhone && !resortEmails.length) return redirectMsg(c, back, { err: `${p.name} has no contact number or email yet. Add them in Admin → Properties → Contact details.` })
+  if (!resortPhone && !resortEmails.length) return redirectMsg(c, back, { err: resortPhoneRaw
+    ? `${p.name}'s contact number "${resortPhoneRaw}" is not a valid mobile number and it has no email. Fix it in Admin → Properties → Contact details.`
+    : `${p.name} has no contact number or email yet. Add them in Admin → Properties → Contact details.` })
 
   const code = refCode('AV')
   const nights = nightsBetween(checkIn, checkOut)
@@ -172,9 +186,9 @@ availabilityCheckRoutes.post(BASE, requirePerm('manage_quotes'), async (c) => {
   }
   const s = await getSettings(c.env)
   const sentTo: { whatsapp: string[]; email: string[] } = { whatsapp: [], email: [] }
-  if (resortPhone) {
-    await sendJourneyMessage(c.env, 'availability_check', resortPhone, vars, { settings: s })
-    sentTo.whatsapp.push(resortPhone)
+  for (const to of resortPhones) {
+    await sendJourneyMessage(c.env, 'availability_check', to, vars, { settings: s, ref: `avail:${code}` })
+    sentTo.whatsapp.push(to)
   }
     for (const to of resortEmails) {
     const ok = await sendEmail(c.env, to, `Availability request ${code} – ${fmtDate(checkIn)} to ${fmtDate(checkOut)} – ${s.business.name}`, availabilityEmail({ ...vars, kids_ages: kidsAges, rooms: roomsText, remarks }, s.business.name, s.business.phone, u.name))
@@ -197,7 +211,7 @@ availabilityCheckRoutes.post(BASE, requirePerm('manage_quotes'), async (c) => {
   const phones = new Set<string>()
   if (s.owner_whatsapp) phones.add(s.owner_whatsapp.replace(/\D/g, ''))
   for (const m of staff) if (m.phone && m.id !== u.id && parseJson<Record<string, boolean>>(m.notify_settings, {}).availability_check !== false) phones.add(m.phone.replace(/\D/g, ''))
-  phones.delete(resortPhone.replace(/\D/g, ''))
+  for (const rp of resortPhones) phones.delete(rp.replace(/\D/g, ''))
   for (const to of phones) if (to) await enqueue(c.env, { type: 'whatsapp', to, text: copy, audience: 'staff' })
 
   const where = [sentTo.whatsapp.length ? 'WhatsApp' : '', sentTo.email.length ? `email (${sentTo.email.length})` : ''].filter(Boolean).join(' and ')

@@ -6,6 +6,7 @@ import { enqueue, findOrCreateGuest, first, insertId, notifyStaff, run } from '.
 import { downloadWhatsAppMedia, verifyWhatsAppSignature } from '../lib/integrations'
 import { templateStatusUpdate, waConfig } from '../lib/whatsapp'
 import { recordResortReply } from '../lib/availability-replies'
+import { logStatus, type WaStatus } from '../lib/walog'
 import { detectLanguage } from '../lib/ai'
 import { nowIso, refCode, timingSafeEqual } from '../lib/util'
 
@@ -36,7 +37,7 @@ interface WaMessage {
 webhookRoutes.post('/webhooks/whatsapp', async (c) => {
   const raw = await c.req.text()
   if (!(await verifyWhatsAppSignature(c.env, raw, c.req.header('x-hub-signature-256')))) return c.text('bad signature', 401)
-  const body = JSON.parse(raw) as { entry?: { changes?: { field?: string; value?: { metadata?: { phone_number_id?: string }; messages?: WaMessage[]; contacts?: { wa_id: string; profile?: { name?: string } }[]; event?: string; message_template_name?: string; reason?: string } }[] }[] }
+  const body = JSON.parse(raw) as { entry?: { changes?: { field?: string; value?: { metadata?: { phone_number_id?: string }; statuses?: WaStatus[]; messages?: WaMessage[]; contacts?: { wa_id: string; profile?: { name?: string } }[]; event?: string; message_template_name?: string; reason?: string } }[] }[] }
   const jobs: Promise<void>[] = []
   // The WhatsApp account can hold other numbers (e.g. the main business number run by another tool). Only messages
   // to the number connected here are handled; the rest are left alone.
@@ -51,6 +52,7 @@ webhookRoutes.post('/webhooks/whatsapp', async (c) => {
       if (ch.value?.messages?.length) console.log('WhatsApp message to another number ignored', JSON.stringify({ phone_number_id: to }))
       continue
     }
+    for (const st of ch.value?.statuses ?? []) jobs.push(logStatus(c.env, st))
     const names = new Map((ch.value?.contacts ?? []).map((x) => [x.wa_id, x.profile?.name ?? '']))
     for (const m of ch.value?.messages ?? []) jobs.push(handleIncoming(c.env, m, names.get(m.from) ?? ''))
   }

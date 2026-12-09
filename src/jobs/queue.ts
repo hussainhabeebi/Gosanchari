@@ -6,6 +6,7 @@ import { aiImageTags, aiPhotoInsight, aiTranscribe, detectLanguage } from '../li
 import { PHOTO_CATEGORIES } from '../lib/catalog'
 import { FACILITIES } from '../lib/search'
 import { first, notifyStaff, run } from '../lib/db'
+import { logSend } from '../lib/walog'
 import { sendWhatsApp } from '../lib/integrations'
 import { getSettings } from '../lib/settings'
 import { approvedTemplate, paramValue } from '../lib/whatsapp'
@@ -94,6 +95,7 @@ export async function runJob(env: Env, job: JobMessage): Promise<void> {
         if (t) template = { name: t.name, params: [paramValue(job.text)] }
       }
       const r = await sendWhatsApp(env, job.to, job.text, template, job.document)
+      await logSend(env, { to: job.to, ref: job.ref, template: template?.name, id: r.id, error: r.ok ? undefined : r.error })
       if (!r.ok) throw new Error(`WhatsApp send failed: ${r.error}`)
       return
     }
