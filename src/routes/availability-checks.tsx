@@ -58,7 +58,10 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
       `SELECT ref, to_phone, status, error FROM whatsapp_log WHERE id IN (SELECT MAX(id) FROM whatsapp_log WHERE ref IN (${placeholders(checks.length)}) GROUP BY ref, to_phone)`, ...checks.map((x) => `avail:${x.code}`))
     : []
   // Resort rates in replies: only for roles allowed to see net rates.
-  const showRates = u.role === 'admin' || (await permissionsFor(c.env, u.role)).view_net_rates
+  const myPerms = await permissionsFor(c.env, u.role)
+  const showRates = u.role === 'admin' || myPerms.view_net_rates
+  // Resort phone numbers: only for roles allowed to see property contacts; others see "resort".
+  const showNumbers = u.role === 'admin' || myPerms.view_property_contacts
   const pre = int(c.req.query('property'))
   const today = todayIST()
   return page(c, { title: 'Check availability with resort', area: 'staff', active: 'availability-check' }, (
@@ -108,8 +111,8 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
             {checks.map((a) => (
               <tr>
                 <td>{a.code}<div class="muted small">{fmtDateTime(a.created_at)}</div>
-                  {delivery.filter((d) => d.ref === `avail:${a.code}`).map((d) => (
-                    <div class={`small ${d.status === 'failed' ? 'error' : 'muted'}`}>WhatsApp to {d.to_phone}: {WA_STATUS[d.status] ?? d.status}{d.error ? ` – ${d.error}` : ''}</div>
+                  {delivery.filter((d) => d.ref === `avail:${a.code}`).map((d, i, list) => (
+                    <div class={`small ${d.status === 'failed' ? 'error' : 'muted'}`}>WhatsApp to {showNumbers ? d.to_phone : list.length > 1 ? `resort (number ${i + 1})` : 'resort'}: {WA_STATUS[d.status] ?? d.status}{d.error ? ` – ${showNumbers ? d.error : d.error.replace(/\+?\d[\d\s-]{8,}\d/g, '[number hidden]')}` : ''}</div>
                   ))}</td>
                 <td>{a.property_name}</td>
                 <td class="nowrap">{fmtDate(a.check_in)} → {fmtDate(a.check_out)}</td>

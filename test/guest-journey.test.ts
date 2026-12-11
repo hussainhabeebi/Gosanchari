@@ -93,7 +93,12 @@ describe('Availability check with a resort', () => {
     const code = toResort[0].ref.slice(6)
     f.db.prepare("INSERT INTO whatsapp_log (to_phone, ref, wa_message_id, status, error) VALUES ('+919447022222', ?, 'wamid.A', 'failed', '(131026) Message undeliverable')").run(`avail:${code}`)
     const page = await (await f.sales.request('http://localhost/staff/availability-check', {}, f.env)).text()
-    expect(page).toContain('WhatsApp to +919447022222: NOT delivered – (131026) Message undeliverable')
+    // Sales staff (no "view property contacts") do not see the resort's numbers; admin does.
+    expect(page).toContain('WhatsApp to resort: NOT delivered – (131026) Message undeliverable')
+    expect(page).not.toContain('9447022222')
+    expect(page).not.toContain('9447033333')
+    const adminPage = await (await f.admin.request('http://localhost/staff/availability-check', {}, f.env)).text()
+    expect(adminPage).toContain('WhatsApp to +919447022222: NOT delivered – (131026) Message undeliverable')
   })
 
   it('explains a contact number that is not a valid mobile number', async () => {
