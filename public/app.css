@@ -1,3 +1,8 @@
+/* Availability checks list: its own scroll box (both directions, scrollbars always in view) with a fixed header and a narrower Ref column. */
+.avail-list .table-wrap { max-height: 75vh; overflow: auto; scrollbar-gutter: stable; }
+.avail-list thead th { position: sticky; top: 0; z-index: 1; background: #f6f7f8; }
+.avail-table td:first-child { min-width: 170px; max-width: 280px; white-space: normal; overflow-wrap: anywhere; }
+.avail-table td:last-child { min-width: 240px; }
 /* Room cards: the details column keeps a usable width; on a phone the price box drops below it instead of squeezing it. */
 .room > .grow { flex: 1 1 260px; }
 .room > .room-price { flex: 0 1 auto; }

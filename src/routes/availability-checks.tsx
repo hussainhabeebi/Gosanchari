@@ -101,10 +101,10 @@ availabilityCheckRoutes.get(BASE, requirePerm('manage_quotes'), async (c) => {
         <div><button class="btn">Check availability</button></div>
       </form>
 
-      <section class="stack">
+      <section class="stack avail-list">
         <h2>{everyone ? 'Recent availability checks' : 'My availability checks'}</h2>
         {checks.length === 0 ? <Empty>No availability checks yet.</Empty> : (
-          <Table head={['Ref', 'Property', 'Stay', 'Guests', 'Rooms', ...(everyone ? ['By'] : []), 'Resort answer']}>
+          <Table class="avail-table" head={['Ref', 'Property', 'Stay', 'Guests', 'Rooms', ...(everyone ? ['By'] : []), 'Resort answer']}>
             {checks.map((a) => (
               <tr>
                 <td>{a.code}<div class="muted small">{fmtDateTime(a.created_at)}</div>
