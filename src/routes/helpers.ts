@@ -1,5 +1,6 @@
 import type { Context } from 'hono'
 import type { AppEnv } from '../env'
+import { canSeeRealNames, getMasker } from '../lib/privacy'
 
 export type Form = Record<string, string> & { __all: Record<string, string[]> }
 
@@ -20,6 +21,15 @@ export async function form(c: Context<AppEnv>): Promise<Form> {
       const arr = (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string')
       allVals[k.replace(/\[\]$/, '')] = arr
       out[k.replace(/\[\]$/, '')] = arr[0] ?? ''
+    }
+  }
+  // Non-admins only ever see aliases; turn them back into real names so saving a form never overwrites
+  // real data with the alias (lib/privacy.ts).
+  if (!canSeeRealNames(c.get('user')) && c.env?.DB) {
+    const m = await getMasker(c.env).catch(() => null)
+    if (m) {
+      for (const k of Object.keys(out)) out[k] = m.unmask(out[k])
+      for (const k of Object.keys(allVals)) allVals[k] = allVals[k].map((v) => m.unmask(v))
     }
   }
   return Object.assign(out, { __all: allVals }) as Form

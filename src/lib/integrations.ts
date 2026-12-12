@@ -4,6 +4,7 @@
 
 import type { Env } from '../env'
 import { getSettings } from './settings'
+import { maskForGuests } from './privacy'
 import { hmacHex, timingSafeEqual } from './util'
 
 // ---- Turnstile ----
@@ -43,6 +44,9 @@ export async function sendWhatsApp(
   template?: { name: string; params: string[]; lang?: string; copyCode?: string },
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   const phone = to.replace(/[^\d]/g, '')
+  // Guests and staff never get real resort names by WhatsApp (lib/privacy.ts).
+  text = await maskForGuests(env, text)
+  if (template) template = { ...template, params: await Promise.all(template.params.map((p) => maskForGuests(env, p))) }
   if (!whatsappConfigured(env)) {
     console.log(`[whatsapp:dry-run] to=${phone} text=${text}`)
     return { ok: true, id: 'dry-run' }
@@ -97,6 +101,8 @@ export async function downloadWhatsAppMedia(env: Env, mediaId: string): Promise<
 
 export async function sendEmail(env: Env, to: string, subject: string, html: string): Promise<boolean> {
   const s = await getSettings(env)
+  subject = await maskForGuests(env, subject)
+  html = await maskForGuests(env, html)
   if (!env.RESEND_API_KEY) {
     console.log(`[email:dry-run] to=${to} subject=${subject}`)
     return true

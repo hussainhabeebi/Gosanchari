@@ -192,7 +192,9 @@
     if (pm) {
       var lat = +pm.dataset.lat, lng = +pm.dataset.lng
       var m = L.map(pm, { scrollWheelZoom: false }).setView([lat, lng], 13); tiles(m)
-      L.marker([lat, lng]).addTo(m).bindPopup(esc(pm.dataset.name))
+      // Guests see the area only (rounded coordinates), drawn as a circle instead of a pin.
+      if (pm.dataset.approx) L.circle([lat, lng], { radius: 1200, color: '#0f766e', fillOpacity: 0.15 }).addTo(m).bindPopup(esc(pm.dataset.name) + '<br>Approximate area')
+      else L.marker([lat, lng]).addTo(m).bindPopup(esc(pm.dataset.name))
     }
     var rm = document.getElementById('results-map')
     if (rm) {

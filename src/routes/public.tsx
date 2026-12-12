@@ -22,6 +22,7 @@ import { priceStay } from '../lib/bookings'
 import type { NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, ReviewRow, RoomRow } from '../lib/types'
 import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
 import { clientIp, form, redirectMsg } from './helpers'
+import { canSeeRealNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
 
@@ -133,6 +134,7 @@ publicRoutes.get('/api/public/destinations', async (c) => {
 
 // ---------- 2. Search results ----------
 publicRoutes.get('/search', async (c) => {
+  const exactLocation = canSeeRealNames(c.get('user'))
   const aiText = c.req.query('ai')?.trim().slice(0, 200)
   if (aiText && aiText !== '0') {
     if (!(await rateLimit(c.env, `ai-search:${clientIp(c)}`, 30, 3600))) return redirectMsg(c, '/search', { err: 'Too many searches, please use the filters.' })
@@ -282,7 +284,7 @@ publicRoutes.get('/search', async (c) => {
         {view === 'map' && (
           <>
             <div id="results-map" class="map map-lg"></div>
-            {jsonScript('map-data', results.filter((r) => r.lat && r.lng).map((r) => ({ lat: r.lat, lng: r.lng, name: r.name, href: `/stay/${r.slug}?${qs}`, price: money(r.stay_price ?? r.from_price) })))}
+            {jsonScript('map-data', results.filter((r) => r.lat && r.lng).map((r) => ({ lat: exactLocation ? r.lat : roundCoord(r.lat), lng: exactLocation ? r.lng : roundCoord(r.lng), name: r.name, href: `/stay/${r.slug}?${qs}`, price: money(r.stay_price ?? r.from_price) })))}
           </>
         )}
 
@@ -317,9 +319,11 @@ publicRoutes.get('/search', async (c) => {
 
 // ---------- 3. Property details ----------
 publicRoutes.get('/stay/:slug', async (c) => {
-  const p = await first<PropertyRow>(c.env, 'SELECT * FROM properties WHERE slug = ?', c.req.param('slug'))
+  const p = await first<PropertyRow>(c.env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', c.req.param('slug'))
   const preview = c.req.query('preview') === '1'
   const user = c.get('user')
+  // Only admins see the exact address and map pin; everyone else sees the area (lib/privacy.ts).
+  const exactLocation = canSeeRealNames(user)
   const isStaffUser = !!user && user.role !== 'guest'
   if (!p || (p.status !== 'live' && !isStaffUser)) return page(c, { title: 'Not found', noindex: true }, <div class="wrap section"><Empty><h2>This stay is not available</h2><a href="/search">Browse stays</a></Empty></div>, 404)
   const settings = await getSettings(c.env)
@@ -522,9 +526,15 @@ publicRoutes.get('/stay/:slug', async (c) => {
 
           <section class="section-sm" id="location">
             <h2>Location</h2>
-            {p.address && <p>📍 {p.address}</p>}
-            {p.lat && p.lng && <div id="prop-map" class="map" data-lat={p.lat} data-lng={p.lng} data-name={p.name}></div>}
-            {(p.map_url || (p.lat && p.lng)) && <p><a class="btn btn-sm btn-outline" target="_blank" rel="noopener" href={p.map_url || `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`}>Open in Google Maps</a></p>}
+            {exactLocation ? <>
+              {p.address && <p>📍 {p.address}</p>}
+              {p.lat && p.lng && <div id="prop-map" class="map" data-lat={p.lat} data-lng={p.lng} data-name={p.name}></div>}
+              {(p.map_url || (p.lat && p.lng)) && <p><a class="btn btn-sm btn-outline" target="_blank" rel="noopener" href={p.map_url || `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`}>Open in Google Maps</a></p>}
+            </> : <>
+              <p>📍 {p.destination}, Kerala</p>
+              {p.lat && p.lng && <div id="prop-map" class="map" data-lat={roundCoord(p.lat)} data-lng={roundCoord(p.lng)} data-name={p.name} data-approx="1"></div>}
+              <p class="muted small">Approximate area shown. The exact address, map pin and resort contact are shared on your booking confirmation voucher.</p>
+            </>}
             {p.how_to_reach && <><h3>How to reach</h3><p style="white-space:pre-line">{p.how_to_reach}</p></>}
             {nearby.length > 0 && (
               <>
@@ -605,6 +615,14 @@ publicRoutes.get('/stay/:slug', async (c) => {
             <button type="button" class="btn btn-lg" data-trip-quote>Get Quote →</button><button class="btn btn-outline">Send Enquiry</button>
             <p class="muted small">No payment now. Final price is confirmed in your quote.</p>
           </form>
+          <div class="why-book small">
+            <strong>Why book with {settings.business.name}?</strong>
+            <ul>
+              <li>One advisor on WhatsApp from enquiry to check-out, 9am–9pm</li>
+              <li>Help with transfers, sightseeing and changes to your plan</li>
+              <li>Resort name, contact and exact location shared on your booking confirmation</li>
+            </ul>
+          </div>
         </aside>
       </div>
 
@@ -629,7 +647,7 @@ publicRoutes.post('/stay/:slug/price', async (c) => {
   if (!isDate(f.checkIn) || !isDate(f.checkOut)) return c.json({ errors: ['Pick your dates'] })
   let roomId = int(f.room)
   if (!roomId) {
-    const r = await first<{ id: number }>(c.env, "SELECT r.id FROM rooms r JOIN properties p ON p.id = r.property_id WHERE p.slug = ? AND r.active = 1 ORDER BY r.base_rate LIMIT 1", c.req.param('slug'))
+    const r = await first<{ id: number }>(c.env, "SELECT r.id FROM rooms r JOIN properties p ON p.id = r.property_id WHERE ? IN (p.slug, p.public_slug) AND r.active = 1 ORDER BY r.base_rate LIMIT 1", c.req.param('slug'))
     roomId = r?.id ?? 0
   }
   const p = await priceStay(c.env, roomId, f.checkIn, f.checkOut, Math.max(1, int(f.rooms, 1)), null, { adults: Math.max(1, int(f.adults, 2)), children: Math.max(0, int(f.children)) })
@@ -639,7 +657,7 @@ publicRoutes.post('/stay/:slug/price', async (c) => {
 // Property Q&A chat (AI Search over this property only).
 publicRoutes.post('/stay/:slug/ask', async (c) => {
   if (!(await rateLimit(c.env, `qa:${clientIp(c)}`, 40, 3600))) return c.json({ answer: 'You have asked a lot of questions — please send us an enquiry and our team will help.', handoff: true })
-  const p = await first<PropertyRow>(c.env, "SELECT * FROM properties WHERE slug = ? AND status = 'live'", c.req.param('slug'))
+  const p = await first<PropertyRow>(c.env, "SELECT * FROM properties WHERE ? IN (slug, public_slug) AND status = 'live'", c.req.param('slug'))
   if (!p) return c.json({ error: 'not found' }, 404)
   const f = await form(c)
   const q = str(f.q, 300)
@@ -913,6 +931,7 @@ publicRoutes.get('/q/:token', async (c) => {
           </table>
           <QuotationPayment total={o.total} advance={o.reported_advance} />
           <a href={`/stay/${o.slug}`} target="_blank" class="small">View property details →</a>
+          <p class="muted small">The resort's name, contact number and exact location are shared on your booking confirmation voucher once the advance is received.</p>
           {!closed && (
             <form method="post" action={`/q/${q.token}/accept`} class="mt-sm">
               <input type="hidden" name="option" value={o.id} />
@@ -998,7 +1017,7 @@ publicRoutes.get('/media/*', async (c) => {
   // Byte ranges let browsers seek in uploaded videos.
   const m = (c.req.header('range') ?? '').match(/^bytes=(\d*)-(\d*)$/)
   let range: R2Range | undefined
-  if (m && (m[1] || m[2])) range = m[1] ? { offset: Number(m[1]), ...(m[2] ? { length: Number(m[2]) - Number(m[1]) + 1 } : {}) } : { suffix: Number(m[2]) }
+  if (m && (m[1] || m[2]) && !/\.jpe?g$/i.test(key)) range = m[1] ? { offset: Number(m[1]), ...(m[2] ? { length: Number(m[2]) - Number(m[1]) + 1 } : {}) } : { suffix: Number(m[2]) }
   const obj = await c.env.MEDIA.get(key, range ? { range } : undefined)
   if (!obj) return c.notFound()
   const h = new Headers()
@@ -1014,13 +1033,20 @@ publicRoutes.get('/media/*', async (c) => {
     h.set('content-length', String(length))
     return new Response(obj.body, { status: 206, headers: h })
   }
+  // Photos may carry the resort's GPS position in their EXIF data: strip it before anyone downloads it.
+  if (/^image\/jpe?g$/i.test(h.get('content-type') ?? '') || /\.jpe?g$/i.test(key)) {
+    const bytes = stripJpegMetadata(new Uint8Array(await (obj as R2ObjectBody).arrayBuffer()))
+    h.set('content-length', String(bytes.length))
+    h.delete('accept-ranges')
+    return new Response(bytes, { headers: h })
+  }
   return new Response((obj as R2ObjectBody).body, { headers: h })
 })
 
 
 // ---------- Room category page (shareable link: staff send it to guests on WhatsApp) ----------
 publicRoutes.get('/stay/:slug/room/:roomId', async (c) => {
-  const p = await first<PropertyRow>(c.env, 'SELECT * FROM properties WHERE slug = ?', c.req.param('slug'))
+  const p = await first<PropertyRow>(c.env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', c.req.param('slug'))
   const user = c.get('user')
   const isStaffUser = !!user && user.role !== 'guest'
   const r = p ? await first<RoomRow>(c.env, 'SELECT * FROM rooms WHERE id = ? AND property_id = ?', int(c.req.param('roomId')), p.id) : null

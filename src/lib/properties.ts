@@ -298,7 +298,8 @@ export async function propertyDoc(env: Env, p: PropertyRow): Promise<string> {
       `Amenities: ${am.join(', ') || 'standard'}. ${r.extra_bed ? `Extra bed available${r.extra_bed_rate ? ` at ₹${r.extra_bed_rate}/night` : ''}.` : 'No extra bed.'} ${r.description}`
   }
   const seasonLines = [...new Set(seasons.map((s) => `${s.name} (${s.start_date} to ${s.end_date})`))]
-  return `# ${p.name}
+  // The AI knowledge base only knows the public alias, so AI answers can't leak the real name (lib/privacy.ts).
+  return `# ${p.public_name || p.name}
 
 Type: ${stayTypeLabel(p)}${p.star_category ? `, ${p.star_category}-star` : ''}. Location: ${p.destination}, Kerala. ${p.address ?? ''}
 ${themes.length ? `Best for: ${themes.join(', ')}.` : ''} ${p.built_year ? `Built/renovated: ${p.built_year}.` : ''}

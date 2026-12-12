@@ -1,3 +1,5 @@
+import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
+import { savePrivacy } from './admin-properties'
 // Admin → Add Property: a 7-step wizard for the data-entry team, kept to exactly what the team fills in:
 //  1 Property Details · 2 Room Categories · 3 Room Rates · 4 Additional Charges & Kids Policies ·
 //  5 Cancellation Policy & Contact Details · 6 Images & Media · 7 Review & Save.
@@ -277,6 +279,8 @@ async function saveStep1(c: Context<AppEnv>, existing: PropertyRow | null) {
   const highlights = str(f.highlights, 300).split(/\n|•|;/).map((x) => x.trim().replace(/^[-*]\s*/, '')).filter(Boolean).slice(0, 6)
   const v = { name, destination, stay_type: type, type: legacyType(type), themes: JSON.stringify(themes), highlights: JSON.stringify(highlights), facilities: JSON.stringify(facilities) }
   let id: number
+  // Only admins can rename a property: everyone else only ever sees its public alias.
+  if (existing && !canSeeRealNames(c.get('user'))) v.name = existing.name
   if (existing) {
     id = existing.id
     await run(c.env, `UPDATE properties SET ${Object.keys(v).map((k) => `${k} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, ...Object.values(v), id)
@@ -286,6 +290,7 @@ async function saveStep1(c: Context<AppEnv>, existing: PropertyRow | null) {
     id = await insertId(c.env, `INSERT INTO properties (slug, status, weekend_nights, ${Object.keys(v).join(', ')}) VALUES (?, 'draft', '5,6,0', ${placeholders(Object.keys(v).length)})`, slug, ...Object.values(v))
     await logActivity(c.env, c.get('user')!.id, 'property.created', 'property', id, { name, via: 'wizard' })
   }
+  await savePrivacy(c, f, { id, name: v.name, destination, type: v.type, stay_type: type })
   await run(c.env, 'INSERT OR IGNORE INTO destinations (name, slug) VALUES (?, ?)', destination, slugify(destination))
   // Common photos and video link
   const body = await c.req.parseBody({ all: true })
@@ -1085,7 +1090,7 @@ wizardRoutes.get('/admin/search', async (c) => {
   const like = `%${q}%`
   const perms = await permissionsFor(c.env, u.role)
   const [props, bookings, guests, enquiries] = q ? await Promise.all([
-    all<{ id: number; name: string; destination: string; status: string }>(c.env, 'SELECT id, name, destination, status FROM properties WHERE name LIKE ? OR destination LIKE ? ORDER BY name LIMIT 10', like, like),
+    all<{ id: number; name: string; destination: string; status: string }>(c.env, `SELECT id, name, destination, status FROM properties WHERE ${nameMatchSql(canSeeRealNames(u), '')} OR destination LIKE ? ORDER BY name LIMIT 10`, like, like),
     perms.manage_bookings ? all<{ id: number; code: string; guest_name: string; check_in: string }>(c.env, 'SELECT id, code, guest_name, check_in FROM bookings WHERE code LIKE ? OR guest_name LIKE ? OR guest_phone LIKE ? ORDER BY id DESC LIMIT 10', like, like, like) : Promise.resolve([]),
     perms.manage_enquiries ? all<{ id: number; name: string; phone: string | null }>(c.env, "SELECT id, name, phone FROM users WHERE role = 'guest' AND (name LIKE ? OR phone LIKE ? OR email LIKE ?) ORDER BY id DESC LIMIT 10", like, like, like) : Promise.resolve([]),
     perms.manage_enquiries ? all<{ id: number; code: string; guest_name: string; destination: string | null }>(c.env, 'SELECT id, code, guest_name, destination FROM enquiries WHERE code LIKE ? OR guest_name LIKE ? OR phone LIKE ? ORDER BY id DESC LIMIT 10', like, like, like) : Promise.resolve([]),

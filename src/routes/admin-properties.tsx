@@ -7,6 +7,7 @@ import type { AppEnv } from '../env'
 import { page } from '../views/layout'
 import { AiNote, Field, LeafletHead, Pill, Select } from '../views/components'
 import { permissionsFor, requirePerm } from '../lib/auth'
+import { bustMasker, canSeeRealNames, defaultPublicName, defaultPublicSlug, slugify as aliasSlug } from '../lib/privacy'
 import { all, enqueue, first, insertId, logActivity, placeholders, run } from '../lib/db'
 import { seoSuggest, writeDescription } from '../lib/assist'
 import { mediaUrl } from '../lib/integrations'
@@ -196,8 +197,19 @@ function propertyForm(
         <input type="hidden" name="ai_seasons" id="qf-seasons" value="" />
         <section class="card stack" id="basics">
           <h2>{num('basics')}. Basics</h2>
+          {canSeeRealNames(c.get('user')) && (
+            <fieldset class="card stack name-privacy">
+              <legend><strong>Name privacy</strong> <span class="muted small">— only admins see the real name</span></legend>
+              <p class="muted small">Guests and all other staff see the public name and URL instead of the real name, everywhere: website, quotes, WhatsApp, email and chat. The real name, contact and exact location are shown only on the approved booking voucher.</p>
+              <div class="row wrap-row">
+                <Field label="Public name (alias)" hint={isNew ? 'Leave empty to use e.g. “Munnar Resort GS-014”.' : undefined}><input name="public_name" value={p.public_name ?? ''} maxlength={100} placeholder="e.g. Lakeside Pool Villa, Vagamon" /></Field>
+                <Field label="Public URL" hint="/stay/…"><input name="public_slug" value={p.public_slug ?? ''} maxlength={80} pattern="[a-z0-9-]*" placeholder="e.g. vagamon-pool-villa-gs14" /></Field>
+              </div>
+              <Field label="Also hide these words" hint="One per line: short brand name, website, Instagram handle, the resort's phone number… Each is shown to guests as the public name."><textarea name="hide_terms" rows={3} maxlength={1000}>{p.hide_terms ?? ''}</textarea></Field>
+            </fieldset>
+          )}
           <div class="row wrap-row">
-            <Field label="Property name"><input name="name" value={p.name ?? ''} required maxlength={100} /></Field>
+            <Field label="Property name"><input name="name" value={p.name ?? ''} required maxlength={100} readonly={!isNew && !canSeeRealNames(c.get('user'))} /></Field>
             <Field label="Property type"><Select name="type" value={p.id ? stayType(p as PropertyRow) : 'homestay'} options={Object.entries(STAY_TYPES)} /></Field>
             <Field label="Destination"><input name="destination" value={p.destination ?? ''} list="dests" required /><datalist id="dests">{dests.map((x) => <option value={x} />)}</datalist></Field>
           </div>
@@ -631,6 +643,32 @@ function propertyValues(f: Form, withContact: boolean, withNet: boolean, before?
   }
 }
 
+/** Saves the public alias, public URL and hidden words (admins only). Fills in defaults when missing, so every
+ *  property always has an alias. Returns an error message when the admin's choice was not accepted. */
+export async function savePrivacy(c: Context<AppEnv>, f: Form, p: { id: number; name: string; destination: string; type: string; stay_type: string | null }): Promise<string | null> {
+  const cur = await first<{ public_name: string | null; public_slug: string | null; hide_terms: string }>(c.env, 'SELECT public_name, public_slug, hide_terms FROM properties WHERE id = ?', p.id)
+  const admin = canSeeRealNames(c.get('user'))
+  let name = (admin ? str(f.public_name, 100) : '') || cur?.public_name || defaultPublicName(p)
+  let slug = (admin ? aliasSlug(f.public_slug ?? '') : '') || cur?.public_slug || defaultPublicSlug(p)
+  const hide = admin && f.hide_terms != null ? str(f.hide_terms, 1000) : cur?.hide_terms ?? ''
+  let err: string | null = null
+  if (name.trim().toLowerCase() === p.name.trim().toLowerCase()) {
+    err = 'The public name must be different from the real name, otherwise guests see the real name.'
+    name = cur?.public_name && cur.public_name.toLowerCase() !== p.name.toLowerCase() ? cur.public_name : defaultPublicName(p)
+  }
+  if (await first(c.env, 'SELECT 1 FROM properties WHERE id != ? AND lower(public_name) = lower(?)', p.id, name)) {
+    err = `Another property already uses the public name “${name}”.`
+    name = cur?.public_name || defaultPublicName(p)
+  }
+  if (await first(c.env, 'SELECT 1 FROM properties WHERE id != ? AND (public_slug = ? OR slug = ?)', p.id, slug, slug)) {
+    err = `Another property already uses the public URL “${slug}”.`
+    slug = cur?.public_slug || defaultPublicSlug(p)
+  }
+  await run(c.env, 'UPDATE properties SET public_name = ?, public_slug = ?, hide_terms = ? WHERE id = ?', name, slug, hide, p.id)
+  bustMasker()
+  return err
+}
+
 export async function afterPropertySave(c: Context<AppEnv>, id: number) {
   // Embedding + knowledge base refresh run in the background, only when a property changes.
   await enqueue(c.env, { type: 'embed_property', propertyId: id })
@@ -647,6 +685,7 @@ propertyEditorRoutes.post('/admin/properties/new', requirePerm('manage_propertie
   const cols = Object.keys(v)
   const id = await insertId(c.env, `INSERT INTO properties (slug, ${cols.join(', ')}) VALUES (?, ${placeholders(cols.length)})`, slug, ...(Object.values(v) as (string | number | null)[]))
   await run(c.env, 'INSERT OR IGNORE INTO destinations (name, slug) VALUES (?, ?)', v.destination, slugify(v.destination))
+  const privacyErr = await savePrivacy(c, f, { id, name: v.name, destination: v.destination, type: v.type, stay_type: v.stay_type })
   const added = await addNewRooms(c, id, f)
   const extra = await applyExtracted(c, id, f)
   const photos = await uploadNewPropertyPhotos(c, id, added)
@@ -654,7 +693,8 @@ propertyEditorRoutes.post('/admin/properties/new', requirePerm('manage_propertie
   await logActivity(c.env, c.get('user')!.id, 'property.created', 'property', id, { name: v.name, rooms: added.size, photos: photos.n })
   const parts = [added.size && `${added.size} room categor${added.size === 1 ? 'y' : 'ies'}`, photos.n && `${photos.n} photo${photos.n === 1 ? '' : 's'}`].filter(Boolean)
   const msg = `Property created${parts.length ? ` with ${parts.join(' and ')}` : ''}.${extra} Add seasonal rates and videos below.`
-  return redirectMsg(c, `/admin/properties/${id}#rooms`, photos.skipped.length ? { ok: msg, err: `Skipped (wrong type or too large): ${photos.skipped.join(', ').slice(0, 150)}` } : { ok: msg })
+  const errs = [photos.skipped.length && `Skipped (wrong type or too large): ${photos.skipped.join(', ').slice(0, 150)}`, privacyErr].filter(Boolean) as string[]
+  return redirectMsg(c, `/admin/properties/${id}#rooms`, errs.length ? { ok: msg, err: errs.join(' ') } : { ok: msg })
 })
 
 propertyEditorRoutes.post('/admin/properties/:id', requirePerm('manage_properties'), async (c) => {
@@ -663,15 +703,18 @@ propertyEditorRoutes.post('/admin/properties/:id', requirePerm('manage_propertie
   if (!before) return c.notFound()
   const f = await form(c)
   const v = propertyValues(f, await canSeeContacts(c), await canSeeNet(c), before)
+  // Only admins can rename a property: everyone else only ever sees its public alias.
+  if (!canSeeRealNames(c.get('user'))) v.name = before.name
   const cols = Object.keys(v)
   await run(c.env, `UPDATE properties SET ${cols.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...(Object.values(v) as (string | number | null)[]), nowIso(), id)
   await run(c.env, 'UPDATE property_photos SET tags_confirmed = 1 WHERE property_id = ?', id)
   await run(c.env, 'INSERT OR IGNORE INTO destinations (name, slug) VALUES (?, ?)', v.destination, slugify(v.destination))
   const extra = await applyExtracted(c, id, f)
+  const privacyErr = await savePrivacy(c, f, { id, name: v.name, destination: v.destination, type: v.type, stay_type: v.stay_type })
   await afterPropertySave(c, id)
   const changed = cols.filter((k) => String((before as unknown as Record<string, unknown>)[k] ?? '') !== String((v as Record<string, unknown>)[k] ?? ''))
   await logActivity(c.env, c.get('user')!.id, 'property.updated', 'property', id, { changed })
-  return redirectMsg(c, `/admin/properties/${id}`, { ok: `Saved.${extra}` })
+  return redirectMsg(c, `/admin/properties/${id}`, privacyErr ? { ok: `Saved.${extra}`, err: privacyErr } : { ok: `Saved.${extra}` })
 })
 
 // ---- Room categories ----
