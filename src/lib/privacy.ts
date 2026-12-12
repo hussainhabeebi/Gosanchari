@@ -37,6 +37,12 @@ export function publicName(p: Pick<PrivacyRow, 'name' | 'public_name'>): string 
   return p.public_name?.trim() || p.name
 }
 
+/** The id in a default public URL ("munnar-resort-gs14" → 14), for properties with no saved public_slug. */
+export function idFromDefaultSlug(slug: string): number | null {
+  const m = /-gs(\d+)$/.exec(slug)
+  return m ? Number(m[1]) : null
+}
+
 export function publicSlug(p: Pick<PrivacyRow, 'slug' | 'public_slug'>): string {
   return p.public_slug?.trim() || p.slug
 }
@@ -147,13 +153,11 @@ export async function getMasker(env: Env): Promise<Masker> {
         env.DB.prepare('SELECT name FROM destinations').all<{ name: string }>().catch(() => ({ results: [] as { name: string }[] })),
       ])
       const rows = props.results ?? []
-      // Any property created without an alias (seed data, imports, older screens) gets its default one now,
-      // so no property is ever shown under its real name.
-      const missing = rows.filter((r) => !r.public_name?.trim() || !r.public_slug?.trim())
-      for (const r of missing) {
+      // A property saved without an alias (seed data, imports) still never shows its real name: it uses its
+      // default alias and URL, computed here without writing (the stay page finds it by the "-gs<id>" ending).
+      for (const r of rows) {
         r.public_name = r.public_name?.trim() || defaultPublicName(r)
         r.public_slug = r.public_slug?.trim() || defaultPublicSlug(r)
-        await env.DB.prepare('UPDATE properties SET public_name = ?, public_slug = ? WHERE id = ?').bind(r.public_name, r.public_slug, r.id).run()
       }
       const masker = buildMasker(rows, (dests.results ?? []).map((d) => d.name))
       cached = { at: Date.now(), masker }

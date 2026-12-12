@@ -22,7 +22,7 @@ import { priceStay } from '../lib/bookings'
 import type { NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, ReviewRow, RoomRow } from '../lib/types'
 import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
 import { clientIp, form, redirectMsg } from './helpers'
-import { canSeeRealNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
+import { canSeeRealNames, idFromDefaultSlug, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
 
@@ -317,9 +317,17 @@ publicRoutes.get('/search', async (c) => {
   ))
 })
 
+/** A property by its real slug, its public slug, or its default public slug ("…-gs14") when none is saved. */
+async function findStay(env: AppEnv['Bindings'], slug: string): Promise<PropertyRow | null> {
+  const p = await first<PropertyRow>(env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', slug)
+  if (p) return p
+  const id = idFromDefaultSlug(slug)
+  return id ? first<PropertyRow>(env, "SELECT * FROM properties WHERE id = ? AND COALESCE(public_slug, '') = ''", id) : null
+}
+
 // ---------- 3. Property details ----------
 publicRoutes.get('/stay/:slug', async (c) => {
-  const p = await first<PropertyRow>(c.env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', c.req.param('slug'))
+  const p = await findStay(c.env, c.req.param('slug'))
   const preview = c.req.query('preview') === '1'
   const user = c.get('user')
   // Only admins see the exact address and map pin; everyone else sees the area (lib/privacy.ts).
@@ -647,7 +655,7 @@ publicRoutes.post('/stay/:slug/price', async (c) => {
   if (!isDate(f.checkIn) || !isDate(f.checkOut)) return c.json({ errors: ['Pick your dates'] })
   let roomId = int(f.room)
   if (!roomId) {
-    const r = await first<{ id: number }>(c.env, "SELECT r.id FROM rooms r JOIN properties p ON p.id = r.property_id WHERE ? IN (p.slug, p.public_slug) AND r.active = 1 ORDER BY r.base_rate LIMIT 1", c.req.param('slug'))
+    const r = await first<{ id: number }>(c.env, "SELECT r.id FROM rooms r WHERE r.property_id = ? AND r.active = 1 ORDER BY r.base_rate LIMIT 1", (await findStay(c.env, c.req.param('slug')))?.id ?? 0)
     roomId = r?.id ?? 0
   }
   const p = await priceStay(c.env, roomId, f.checkIn, f.checkOut, Math.max(1, int(f.rooms, 1)), null, { adults: Math.max(1, int(f.adults, 2)), children: Math.max(0, int(f.children)) })
@@ -657,7 +665,8 @@ publicRoutes.post('/stay/:slug/price', async (c) => {
 // Property Q&A chat (AI Search over this property only).
 publicRoutes.post('/stay/:slug/ask', async (c) => {
   if (!(await rateLimit(c.env, `qa:${clientIp(c)}`, 40, 3600))) return c.json({ answer: 'You have asked a lot of questions — please send us an enquiry and our team will help.', handoff: true })
-  const p = await first<PropertyRow>(c.env, "SELECT * FROM properties WHERE ? IN (slug, public_slug) AND status = 'live'", c.req.param('slug'))
+  const p0 = await findStay(c.env, c.req.param('slug'))
+  const p = p0?.status === 'live' ? p0 : null
   if (!p) return c.json({ error: 'not found' }, 404)
   const f = await form(c)
   const q = str(f.q, 300)
@@ -1046,7 +1055,7 @@ publicRoutes.get('/media/*', async (c) => {
 
 // ---------- Room category page (shareable link: staff send it to guests on WhatsApp) ----------
 publicRoutes.get('/stay/:slug/room/:roomId', async (c) => {
-  const p = await first<PropertyRow>(c.env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', c.req.param('slug'))
+  const p = await findStay(c.env, c.req.param('slug'))
   const user = c.get('user')
   const isStaffUser = !!user && user.role !== 'guest'
   const r = p ? await first<RoomRow>(c.env, 'SELECT * FROM rooms WHERE id = ? AND property_id = ?', int(c.req.param('roomId')), p.id) : null
