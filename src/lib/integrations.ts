@@ -4,6 +4,7 @@
 
 import type { Env } from '../env'
 import { getSettings } from './settings'
+import { maskForGuests } from './privacy'
 import { GRAPH, waConfig, waReady } from './whatsapp'
 import { hmacHex, normalizePhone, timingSafeEqual } from './util'
 
@@ -44,10 +45,17 @@ export async function sendWhatsApp(
   text: string,
   template?: { name: string; params: string[]; lang?: string; copyCode?: string },
   document?: { link: string; filename: string },
+  opts: { reveal?: boolean } = {},
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   // WhatsApp needs the country code: "94470 11111" or "094470 11111" → 919447011111.
   const phone = (normalizePhone(to) ?? to).replace(/[^\d]/g, '')
   const cfg = await waConfig(env)
+  // Guests and staff never get real resort names by WhatsApp (lib/privacy.ts), except messages to the resort
+  // itself and the approved voucher (opts.reveal).
+  if (!opts.reveal) {
+    text = await maskForGuests(env, text)
+    if (template) template = { ...template, params: await Promise.all(template.params.map((p) => maskForGuests(env, p))) }
+  }
   if (!waReady(cfg)) {
     console.log(`[whatsapp:dry-run] to=${phone} text=${text}${document ? ` document=${document.link}` : ''}`)
     return { ok: true, id: 'dry-run' }
@@ -135,8 +143,13 @@ export async function testResendKey(key: string): Promise<string | null> {
   return j.name === 'restricted_api_key' ? null : (j.message ?? `HTTP ${r.status}`)
 }
 
-export async function sendEmail(env: Env, to: string, subject: string, html: string): Promise<boolean> {
+export async function sendEmail(env: Env, to: string, subject: string, html: string, opts: { reveal?: boolean } = {}): Promise<boolean> {
   const s = await getSettings(env)
+  // Real resort names only in emails to the resort itself (opts.reveal); see lib/privacy.ts.
+  if (!opts.reveal) {
+    subject = await maskForGuests(env, subject)
+    html = await maskForGuests(env, html)
+  }
   const key = await resendKey(env)
   if (!key) {
     console.log(`[email:dry-run] to=${to} subject=${subject}`)

@@ -20,7 +20,7 @@ function fixture() {
   const app = new Hono<any>().use('*', async (c, next) => { c.set('user', { id: 1, name: 'Sales test', role: 'sales', language: 'en' }); await next() }).route('/', opsRoutes)
   const addProperties = (n: number) => {
     for (let i = 0; i < n; i++) {
-      const id = Number(db.prepare("INSERT INTO properties(slug,name,type,destination,status,rate_meal_plan,weekend_nights) VALUES (?,?,'resort','Speedtown','live','CP','5,6,0')").run(`speed-${Date.now()}-${i}-${Math.random()}`, `Speed ${i}`).lastInsertRowid)
+      const id = Number(db.prepare("INSERT INTO properties(slug,name,public_name,type,destination,status,rate_meal_plan,weekend_nights) VALUES (?,?,?,'resort','Speedtown','live','CP','5,6,0')").run(`speed-${Date.now()}-${i}-${Math.random()}`, `Speed ${i}`, `Speed ${i} GS`).lastInsertRowid)
       for (let r = 0; r < 3; r++) {
         const rid = Number(db.prepare("INSERT INTO rooms(property_id,name,base_rate,staff_rate,capacity,units) VALUES (?,?,4000,3500,2,5)").run(id, `Room ${r}`).lastInsertRowid)
         db.prepare("INSERT INTO season_rates(property_id,room_id,name,start_date,end_date,rate,staff_rate,meal_plan,source,kind) VALUES (?,?,'Season','2026-10-01','2027-03-31',5000,4200,'CP','wizard','season')").run(id, rid)

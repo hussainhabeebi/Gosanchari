@@ -1,3 +1,4 @@
+import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
 // Admin pages 41–47: staff & roles, reports, Ask AI, reviews, website content, settings, activity log.
 
 import { recommendedState, saveRecommended } from '../lib/recommended'
@@ -436,7 +437,7 @@ admin2Routes.get('/admin/recommended-properties', staffAdminOnly, requirePerm('m
   const selected = state.ids.map(id => selectedRows.find(p => p.id === id) ?? {id,name:'Unavailable property',destination:'',status:'missing'})
   const search = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'
   const choices = await all<{ id: number; name: string; destination: string }>(c.env,
-    "SELECT id,name,destination FROM properties WHERE status = 'live' AND (name LIKE ? ESCAPE '\\' OR destination LIKE ? ESCAPE '\\') ORDER BY name,id LIMIT 30", search, search)
+    `SELECT id,name,destination FROM properties WHERE status = 'live' AND (${nameMatchSql(canSeeRealNames(c.get('user')), '').replace('LIKE ?', "LIKE ? ESCAPE '\\'")} OR destination LIKE ? ESCAPE '\\') ORDER BY name,id LIMIT 30`, search, search)
   const fields = <><input type="hidden" name="revision" value={state.revision} /><input type="hidden" name="q" value={q} /></>
   return page(c, {title:'Recommended Properties',area:'admin',active:'recommended'}, <div class="stack-lg recommended-manager">
     <div><h1>Recommended Properties</h1><p class="muted">Choose up to 6 Live properties for the homepage. Changes save immediately. Hidden or inactive properties are never displayed publicly; removing a selection also clears other unavailable entries.</p></div>

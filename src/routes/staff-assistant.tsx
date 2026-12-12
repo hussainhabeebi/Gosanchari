@@ -1,3 +1,4 @@
+import { canSeeRealNames } from '../lib/privacy'
 // Staff → AI assistant: chat with our own property database. Prices in answers are calculated exactly for the dates.
 
 import { Hono } from 'hono'
@@ -73,11 +74,12 @@ assistantRoutes.post('/staff/assistant/ask', requirePerm('manage_quotes'), async
   const need = body.edited ? needFromForm(body.need, await destinations(c.env)) : await readNeed(c.env, q, prev)
   let result: AssistantResult
   if (need.intent === 'property_info' && need.propertyName) {
-    const info = await propertyInfo(c.env, need.propertyName, perms.view_property_contacts, perms.view_net_rates)
+    const realNames = canSeeRealNames(u)
+    const info = await propertyInfo(c.env, need.propertyName, perms.view_property_contacts, perms.view_net_rates, realNames)
     result = { need, checkIn: '', checkOut: '', nights: 0, guests: 0, assumedDates: false, options: [], ...(info ? { info } : {}) }
-    if (!info) result = await findOptions(c.env, { ...need, intent: 'find' }, perms.view_net_rates)
+    if (!info) result = await findOptions(c.env, { ...need, intent: 'find' }, perms.view_net_rates, realNames)
   } else {
-    result = await findOptions(c.env, need, perms.view_net_rates)
+    result = await findOptions(c.env, need, perms.view_net_rates, canSeeRealNames(u))
   }
   const answer = (await aiEnabled(c.env, 'staff_assistant')) ? await writeAnswer(c.env, q, history, result) : fallbackAnswer(result)
   await logActivity(c.env, u.id, 'assistant.ask', 'assistant', null, { q: q.slice(0, 200), options: result.options.length })

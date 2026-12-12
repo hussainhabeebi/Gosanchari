@@ -1302,3 +1302,18 @@ code { overflow-wrap: anywhere; }
 
 /* Admin → WhatsApp: message preview bubble */
 .wa-preview { white-space: pre-wrap; background: #e7fbe6; border: 1px solid #c9eec7; border-radius: 10px 10px 10px 2px; padding: 8px 12px; margin-top: 4px; max-width: 520px; font-size: .9rem; overflow-wrap: anywhere; }
+
+/* "Why book with us" box on the stay page (resort name privacy, see lib/privacy.ts) */
+.why-book { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #f0fdf4; }
+.why-book ul { margin: 6px 0 0; padding-left: 18px; }
+.why-book li { margin: 2px 0; }
+
+/* Brand mark over property photos: screenshots shared elsewhere still point back to us, and the photos are
+   harder to pass off on other sites. (Resort name privacy, see lib/privacy.ts.) */
+.gallery .g-item, .room-gallery a { position: relative; }
+.gallery .g-item::after, .room-gallery a::after, .pcard-img::after {
+  content: "Go Sanchari"; position: absolute; right: 10px; bottom: 8px; pointer-events: none;
+  font: 600 13px/1 system-ui, sans-serif; letter-spacing: .04em; color: rgba(255,255,255,.85);
+  text-shadow: 0 1px 3px rgba(0,0,0,.55);
+}
+.gallery img, .room-gallery img, .pcard-img img { -webkit-user-drag: none; user-select: none; }

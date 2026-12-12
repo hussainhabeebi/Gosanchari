@@ -1,3 +1,4 @@
+import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { AppEnv } from '../env'
@@ -21,7 +22,7 @@ propertyReviewLinkRoutes.get(path, async c => {
   const pg = Math.max(1, int(c.req.query('page'), 1))
   const search = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'
   const properties = await all<{ id: number; name: string; destination: string }>(c.env,
-    "SELECT id,name,destination FROM properties WHERE status='live' AND (name LIKE ? ESCAPE '\\' OR destination LIKE ? ESCAPE '\\') ORDER BY name,id LIMIT 100", search, search)
+    `SELECT id,name,destination FROM properties WHERE status='live' AND (${nameMatchSql(canSeeRealNames(user), '').replace('LIKE ?', "LIKE ? ESCAPE '\\'")} OR destination LIKE ? ESCAPE '\\') ORDER BY name,id LIMIT 100`, search, search)
   const links = await all<{ id: number; property_name: string; creator: string; expires_at: string; revoked_at: string | null; review_id: number | null }>(c.env,
     `SELECT l.id,p.name AS property_name,u.name AS creator,l.expires_at,l.revoked_at,r.id AS review_id
      FROM property_review_links l JOIN properties p ON p.id=l.property_id JOIN users u ON u.id=l.created_by

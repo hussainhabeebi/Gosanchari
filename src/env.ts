@@ -14,7 +14,7 @@ export type JobMessage =
   | { type: 'review_reply_draft'; reviewId: number }
   | { type: 'review_summary'; propertyId: number }
   | { type: 'sync_kb'; what: 'property' | 'content'; id?: number }
-  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[]; document?: { link: string; filename: string }; audience?: 'staff'; ref?: string }
+  | { type: 'whatsapp'; to: string; text: string; template?: string; params?: string[]; document?: { link: string; filename: string }; audience?: 'staff'; ref?: string; reveal?: boolean }
 
 export interface Env {
   DB: D1Database
@@ -72,5 +72,5 @@ export interface SessionUser {
 
 export type AppEnv = {
   Bindings: Env
-  Variables: { secureHeadersNonce?: string; user: SessionUser | null; sessionToken: string | null; agent: B2bAgent }
+  Variables: { secureHeadersNonce?: string; user: SessionUser | null; sessionToken: string | null; agent: B2bAgent; revealNames?: boolean }
 }

@@ -50,7 +50,7 @@ apiRoutes.get('/api/v1/properties', async (c) => {
 // One property by numeric id or slug.
 apiRoutes.get('/api/v1/properties/:ref', async (c) => {
   const ref = c.req.param('ref')
-  const row = await first<{ id: number }>(c.env, "SELECT id FROM properties WHERE status = 'live' AND (slug = ? OR id = ?)", ref, /^\d+$/.test(ref) ? Number(ref) : -1)
+  const row = await first<{ id: number }>(c.env, "SELECT id FROM properties WHERE status = 'live' AND (slug = ? OR public_slug = ? OR id = ?)", ref, ref, /^\d+$/.test(ref) ? Number(ref) : -1)
   const [data] = row ? await sharedProperties(c.env, [row.id]) : []
   if (!data) return c.json({ error: 'Property not found' }, 404)
   return c.json({ data })

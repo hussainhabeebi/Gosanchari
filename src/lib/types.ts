@@ -67,6 +67,12 @@ export interface PropertyRow {
   contact: string
   /** Photo chosen as the property's thumbnail (main image); null = automatic. */
   thumbnail_photo_id?: number | null
+  /** Name guests and non-admin staff see instead of the real name (see lib/privacy.ts). */
+  public_name?: string | null
+  /** URL slug used on public pages instead of the real slug. */
+  public_slug?: string | null
+  /** Extra words to hide alongside the name, one per line. */
+  hide_terms?: string
 }
 
 export interface RoomRow {

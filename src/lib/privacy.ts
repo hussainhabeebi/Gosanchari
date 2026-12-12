@@ -1,0 +1,255 @@
+// Resort name privacy.
+//
+// Guests (and every staff role except admin) never see a property's real name: they see its public alias
+// (properties.public_name, e.g. "Munnar Resort GS-014") and its public URL slug. Customers therefore can't
+// look the resort up and book it direct. Only admins see real names.
+//
+// How it works:
+// - A response filter (applyNameMask in index.tsx) rewrites every HTML/JSON/text response for non-admins:
+//   real names, their HTML- and URL-encoded forms and the admin's extra "hide terms" become the alias, and
+//   /stay/<real-slug> links become /stay/<public-slug>.
+// - Outgoing WhatsApp messages, emails and live-chat lines are masked the same way.
+// - Form posts from non-admins are un-masked (alias → real name) so a saved form never overwrites real data
+//   with the alias.
+// - Approved booking vouchers reveal the real name: the admin's approval (after the advance is paid) is the
+//   moment the guest is told where they are staying.
+import type { Context, MiddlewareHandler } from 'hono'
+import type { AppEnv, Env, SessionUser } from '../env'
+
+export interface PrivacyRow {
+  id: number
+  name: string
+  slug: string
+  destination: string
+  type: string
+  stay_type?: string | null
+  public_name?: string | null
+  public_slug?: string | null
+  hide_terms?: string | null
+}
+
+/** Only admins see real property names. */
+export function canSeeRealNames(user: Pick<SessionUser, 'role'> | null | undefined): boolean {
+  return user?.role === 'admin'
+}
+
+export function publicName(p: Pick<PrivacyRow, 'name' | 'public_name'>): string {
+  return p.public_name?.trim() || p.name
+}
+
+/** The id in a default public URL ("munnar-resort-gs14" → 14), for properties with no saved public_slug. */
+export function idFromDefaultSlug(slug: string): number | null {
+  const m = /-gs(\d+)$/.exec(slug)
+  return m ? Number(m[1]) : null
+}
+
+export function publicSlug(p: Pick<PrivacyRow, 'slug' | 'public_slug'>): string {
+  return p.public_slug?.trim() || p.slug
+}
+
+export function slugify(s: string): string {
+  return s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
+}
+
+/** Default alias for a property: "<Destination> <Type> GS-<id>", e.g. "Munnar Resort GS-014". */
+export function defaultPublicName(p: Pick<PrivacyRow, 'id' | 'destination' | 'type' | 'stay_type'>): string {
+  const t = (p.stay_type || p.type || 'stay').trim()
+  return `${p.destination.trim()} ${t.charAt(0).toUpperCase()}${t.slice(1)} GS-${String(p.id).padStart(3, '0')}`
+}
+
+export function defaultPublicSlug(p: Pick<PrivacyRow, 'id' | 'destination' | 'type' | 'stay_type'>): string {
+  return `${slugify(p.destination)}-${slugify(p.stay_type || p.type || 'stay')}-gs${p.id}`
+}
+
+/** SQL to match a typed name. Admins match the real name or the alias; everyone else only the alias, so
+ *  searching for a real name can't reveal which alias it hides behind. Takes one LIKE parameter. */
+export function nameMatchSql(realNames: boolean, alias = 'p'): string {
+  const a = alias ? `${alias}.` : ''
+  return realNames
+    ? `(${a}name || ' ' || COALESCE(${a}public_name, '')) LIKE ?`
+    : `COALESCE(${a}public_name, ${a}name) LIKE ?`
+}
+
+/** Rough location for guests: about 1 km (2 decimals), so the map shows the area, not the gate. */
+export function roundCoord(v: number | null | undefined): number | null {
+  return v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100
+}
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const htmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+// A name may follow a URL-encoded character ("%20Misty"), whose last hex digit is not a real word boundary.
+const B_BEFORE = '(?:(?<![\\p{L}\\p{N}])|(?<=%[0-9a-f]{2}))'
+const B_AFTER = '(?![\\p{L}\\p{N}])'
+
+export interface Masker {
+  /** True when there is nothing to hide. */
+  empty: boolean
+  mask(text: string): string
+  unmask(text: string): string
+}
+
+/** Build the masker from property rows. Terms shorter than 4 characters, or equal to a destination name,
+ *  are skipped so masking never rewrites ordinary words ("Munnar") across the site. */
+export function buildMasker(rows: PrivacyRow[], destinations: string[] = []): Masker {
+  const dest = new Set([...destinations, ...rows.map((r) => r.destination)].map((d) => d.trim().toLowerCase()))
+  const maskMap = new Map<string, string>()
+  const unmaskMap = new Map<string, string>()
+  const slugMap = new Map<string, string>()
+  const add = (from: string, to: string) => {
+    const f = from.trim()
+    if (f.length < 4 || dest.has(f.toLowerCase()) || f.toLowerCase() === to.toLowerCase()) return
+    const variants: [string, string][] = [
+      [f, to],
+      [htmlEsc(f), htmlEsc(to)],
+      [encodeURIComponent(f), encodeURIComponent(to)],
+      [encodeURIComponent(f).replace(/%20/g, '+'), encodeURIComponent(to).replace(/%20/g, '+')],
+    ]
+    for (const [a, b] of variants) if (!maskMap.has(a.toLowerCase())) maskMap.set(a.toLowerCase(), b)
+  }
+  for (const r of rows) {
+    const alias = publicName(r)
+    if (alias !== r.name) {
+      add(r.name, alias)
+      if (alias.length >= 4) unmaskMap.set(alias.toLowerCase(), r.name)
+    }
+    for (const t of (r.hide_terms ?? '').split(/\r?\n|,/)) add(t, alias)
+    const ps = publicSlug(r)
+    if (ps !== r.slug) slugMap.set(r.slug.toLowerCase(), ps)
+  }
+  const altern = (keys: Iterable<string>) => [...keys].sort((a, b) => b.length - a.length).map(esc).join('|')
+  const maskRe = maskMap.size ? new RegExp(`${B_BEFORE}(?:${altern(maskMap.keys())})${B_AFTER}`, 'giu') : null
+  const slugRe = slugMap.size ? new RegExp(`(/stay/|%2Fstay%2F)(${altern(slugMap.keys())})(?![A-Za-z0-9_-])`, 'gi') : null
+  const unmaskRe = unmaskMap.size ? new RegExp(`${B_BEFORE}(?:${altern(unmaskMap.keys())})${B_AFTER}`, 'giu') : null
+  return {
+    empty: !maskRe && !slugRe,
+    mask(text) {
+      if (!text) return text
+      let out = slugRe ? text.replace(slugRe, (_m, pre: string, s: string) => pre + (slugMap.get(s.toLowerCase()) ?? s)) : text
+      if (maskRe) out = out.replace(maskRe, (m) => maskMap.get(m.toLowerCase()) ?? m)
+      return out
+    },
+    unmask(text) {
+      if (!text || !unmaskRe) return text
+      return text.replace(unmaskRe, (m) => unmaskMap.get(m.toLowerCase()) ?? m)
+    },
+  }
+}
+
+// One masker per isolate, refreshed every minute and right after a property is saved.
+let cached: { at: number; masker: Masker } | null = null
+let loading: Promise<Masker> | null = null
+const TTL_MS = 60_000
+
+export function bustMasker(): void {
+  cached = null
+}
+
+export async function getMasker(env: Env): Promise<Masker> {
+  if (cached && Date.now() - cached.at < TTL_MS) return cached.masker
+  if (!loading) {
+    loading = (async () => {
+      const [props, dests] = await Promise.all([
+        env.DB.prepare('SELECT id, name, slug, destination, type, stay_type, public_name, public_slug, hide_terms FROM properties').all<PrivacyRow>(),
+        env.DB.prepare('SELECT name FROM destinations').all<{ name: string }>().catch(() => ({ results: [] as { name: string }[] })),
+      ])
+      const rows = props.results ?? []
+      // A property saved without an alias (seed data, imports) still never shows its real name: it uses its
+      // default alias and URL, computed here without writing (the stay page finds it by the "-gs<id>" ending).
+      for (const r of rows) {
+        r.public_name = r.public_name?.trim() || defaultPublicName(r)
+        r.public_slug = r.public_slug?.trim() || defaultPublicSlug(r)
+      }
+      const masker = buildMasker(rows, (dests.results ?? []).map((d) => d.name))
+      cached = { at: Date.now(), masker }
+      return masker
+    })().finally(() => { loading = null })
+  }
+  return loading
+}
+
+/** Mask text for a guest or non-admin (WhatsApp, email, chat). Never throws: if the names can't be loaded
+ *  the error is logged and the text goes out unchanged. */
+export async function maskForGuests(env: Env, text: string): Promise<string> {
+  if (!env?.DB || !text) return text
+  try {
+    return (await getMasker(env)).mask(text)
+  } catch (e) {
+    console.error('name mask failed', e)
+    return text
+  }
+}
+
+const MASKED_TYPES = /^(text\/(html|plain|calendar|csv)|application\/(json|xml)|text\/xml)/i
+
+/** Response filter: rewrites real names to aliases for everyone except admins.
+ *  A route can call c.set('revealNames', true) to send its response unmasked (approved vouchers). */
+export const applyNameMask: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next()
+  if (canSeeRealNames(c.get('user')) || c.get('revealNames')) {
+    // Unmasked pages must never be kept by a shared cache and served to someone else.
+    const cc = c.res?.headers.get('cache-control')
+    if (cc && /\bpublic\b/i.test(cc) && c.res.status !== 101) {
+      try { c.res.headers.set('cache-control', 'private, no-store') } catch { /* immutable headers (static assets) */ }
+    }
+    return
+  }
+  const res = c.res
+  if (!res || res.status === 101) return
+  const loc = res.headers.get('location')
+  const ct = res.headers.get('content-type') ?? ''
+  const maskBody = !!res.body && MASKED_TYPES.test(ct)
+  if (!loc && !maskBody) return
+  let masker: Masker
+  try {
+    masker = await getMasker(c.env)
+  } catch (e) {
+    console.error('name mask failed', e)
+    return
+  }
+  if (masker.empty) return
+  const headers = new Headers(res.headers)
+  if (loc) headers.set('location', masker.mask(loc))
+  let body: BodyInit | null = res.body
+  if (maskBody) {
+    body = masker.mask(await res.text())
+    headers.delete('content-length')
+    headers.delete('etag')
+  }
+  // Clear first: Hono's setter would otherwise copy the old headers (stale content-length) onto the new response.
+  c.res = undefined as unknown as Response
+  c.res = new Response(body, { status: res.status, statusText: res.statusText, headers })
+}
+
+/** For routes that reveal the real name (approved vouchers). */
+export function revealNames(c: Context<AppEnv>): void {
+  c.set('revealNames', true)
+}
+
+/** Removes metadata from a JPEG: EXIF (camera GPS position, device, date), XMP, IPTC and comments.
+ *  Phone photos often carry the exact GPS location of the resort, which would undo the name privacy.
+ *  Returns the input unchanged if it isn't a well-formed JPEG. */
+export function stripJpegMetadata(input: Uint8Array): Uint8Array {
+  if (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8) return input
+  const parts: Uint8Array[] = [input.subarray(0, 2)]
+  let i = 2
+  let removed = false
+  while (i + 4 <= input.length) {
+    if (input[i] !== 0xff) return input
+    const marker = input[i + 1]
+    if (marker === 0xff) { i++; continue } // fill byte
+    if (marker === 0xda) break // start of scan: image data follows, copy the rest as is
+    if (marker === 0xd9) break
+    const len = (input[i + 2] << 8) | input[i + 3]
+    if (len < 2 || i + 2 + len > input.length) return input
+    // APP1 (EXIF/XMP), APP13 (IPTC), COM (comment) are dropped; APP0, APP2 (colour profile) etc. are kept.
+    if (marker === 0xe1 || marker === 0xed || marker === 0xfe) removed = true
+    else parts.push(input.subarray(i, i + 2 + len))
+    i += 2 + len
+  }
+  if (!removed) return input
+  parts.push(input.subarray(i))
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let o = 0
+  for (const p of parts) { out.set(p, o); o += p.length }
+  return out
+}

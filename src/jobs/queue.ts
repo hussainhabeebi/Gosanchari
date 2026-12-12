@@ -94,7 +94,7 @@ export async function runJob(env: Env, job: JobMessage): Promise<void> {
         const t = approvedTemplate(await getSettings(env), 'staff_alert')
         if (t) template = { name: t.name, params: [paramValue(job.text)] }
       }
-      const r = await sendWhatsApp(env, job.to, job.text, template, job.document)
+      const r = await sendWhatsApp(env, job.to, job.text, template, job.document, { reveal: job.reveal })
       await logSend(env, { to: job.to, ref: job.ref, template: template?.name, id: r.id, error: r.ok ? undefined : r.error })
       if (!r.ok) throw new Error(`WhatsApp send failed: ${r.error}`)
       return

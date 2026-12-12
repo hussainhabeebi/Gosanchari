@@ -12,7 +12,8 @@ function fixture() {
   db.exec(readFileSync('seed/seed.sql', 'utf8'))
   db.exec("UPDATE properties SET status='hidden'")
   const add = (slug: string, name: string, destination: string, status = 'live') => {
-    const id = Number(db.prepare('INSERT INTO properties(slug,name,type,destination,status) VALUES (?,?,?,?,?)').run(slug, name, 'resort', destination, status).lastInsertRowid)
+    const id = Number(// Guests search by the public name (alias), never the real one (lib/privacy.ts).
+    db.prepare('INSERT INTO properties(slug,name,public_name,type,destination,status) VALUES (?,?,?,?,?,?)').run(slug, `Real ${name}`, name, 'resort', destination, status).lastInsertRowid)
     db.prepare('INSERT INTO rooms(property_id,name,base_rate,capacity,units,staff_rate,net_rate) VALUES (?,?,?,?,?,?,?)').run(id, 'Room', 4000, 2, 5, 987654, 876543)
   }
   add('moonlight-foggy-woods-vagamon', 'Moonlight Foggy Woods', 'Vagamon')

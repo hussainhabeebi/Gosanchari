@@ -1,3 +1,5 @@
+import { savePrivacy } from './admin-properties'
+import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
 // Admin pages 31–40: dashboard, properties, rates, offers, all enquiries/quotes/bookings, payments, guests.
 
 import { Hono, type Context } from 'hono'
@@ -13,7 +15,7 @@ import { mediaUrl } from '../lib/integrations'
 import { nightlyRate, type SeasonRate, SEASON_KINDS, seasonKindLabel, weekdaysLabel } from '../lib/pricing'
 import type { PropertyRow, RoomRow } from '../lib/types'
 import { addDays, eachNight, fmtDate, fmtDateTime, int, isDate, money, moneyShort, nowIso, parseJson, str, toCsv, todayIST } from '../lib/util'
-import { form, pageNum, redirectMsg } from './helpers'
+import { form, pageNum, redirectMsg, type Form } from './helpers'
 import { bookingFilters, renderBookings, renderQuotes } from './staff-ops'
 import { renderGuests, renderInbox } from './staff'
 import { clearDestinationsCache, destinations, reindexKb } from '../lib/properties'
@@ -118,7 +120,7 @@ adminRoutes.get('/admin/properties', requirePerm('manage_properties'), async (c)
     c.env,
     `SELECT p.*, ${COVER_PHOTO_SQL} AS photo,
        (SELECT COUNT(*) FROM bookings b WHERE b.property_id = p.id AND b.${CONFIRMED} AND b.check_in >= ?) AS bookings
-     FROM properties p WHERE 1=1 ${q ? 'AND p.name LIKE ?' : ''} ${status ? 'AND p.status = ?' : ''} ${dest ? 'AND p.destination = ?' : ''} ORDER BY p.destination, p.name`,
+     FROM properties p WHERE 1=1 ${q ? `AND ${nameMatchSql(canSeeRealNames(c.get('user')))}` : ''} ${status ? 'AND p.status = ?' : ''} ${dest ? 'AND p.destination = ?' : ''} ORDER BY p.destination, p.name`,
     monthStart, ...(q ? [`%${q}%`] : []), ...(status ? [status] : []), ...(dest ? [dest] : []),
   )
   const dests = await destinations(c.env)
@@ -204,6 +206,7 @@ adminRoutes.post('/admin/properties/:id/duplicate', requirePerm('manage_properti
     slug, p.id,
   )
   await run(c.env, 'INSERT INTO rooms (property_id, name, capacity, bed_type, facilities, inclusions, units, base_rate, weekend_rate, net_rate, staff_rate, min_nights, description, size_sqft, room_view, max_adults, max_children, extra_bed, extra_bed_rate) SELECT ?, name, capacity, bed_type, facilities, inclusions, units, base_rate, weekend_rate, net_rate, staff_rate, min_nights, description, size_sqft, room_view, max_adults, max_children, extra_bed, extra_bed_rate FROM rooms WHERE property_id = ? AND active = 1', id, p.id)
+  await savePrivacy(c, {} as Form, { id, name: `${p.name} (copy)`, destination: p.destination, type: p.type, stay_type: p.stay_type })
   await logActivity(c.env, c.get('user')!.id, 'property.duplicated', 'property', id, { from: p.id })
   return c.redirect(`/admin/properties/${id}`, 303)
 })

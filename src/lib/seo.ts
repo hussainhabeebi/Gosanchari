@@ -43,7 +43,8 @@ export function robotsText(site: string): string {
 
 export async function publicSitemap(c: Context<AppEnv>) {
   const [props, content, posts] = await Promise.all([
-    c.env.DB.prepare("SELECT slug FROM properties WHERE status = 'live' ORDER BY slug").all<{ slug: string }>(),
+    // Public URLs only: the real slug usually contains the resort's name (lib/privacy.ts).
+    c.env.DB.prepare("SELECT COALESCE(public_slug, slug) AS slug FROM properties WHERE status = 'live' ORDER BY 1").all<{ slug: string }>(),
     getContent(c.env),
     sitemapPosts(c.env),
   ])

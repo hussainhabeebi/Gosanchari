@@ -190,11 +190,12 @@ availabilityCheckRoutes.post(BASE, requirePerm('manage_quotes'), async (c) => {
   const s = await getSettings(c.env)
   const sentTo: { whatsapp: string[]; email: string[] } = { whatsapp: [], email: [] }
   for (const to of resortPhones) {
-    await sendJourneyMessage(c.env, 'availability_check', to, vars, { settings: s, ref: `avail:${code}` })
+    // Sent to the resort itself, so it carries the real name (lib/privacy.ts).
+    await sendJourneyMessage(c.env, 'availability_check', to, vars, { settings: s, ref: `avail:${code}`, reveal: true })
     sentTo.whatsapp.push(to)
   }
     for (const to of resortEmails) {
-    const ok = await sendEmail(c.env, to, `Availability request ${code} – ${fmtDate(checkIn)} to ${fmtDate(checkOut)} – ${s.business.name}`, availabilityEmail({ ...vars, kids_ages: kidsAges, rooms: roomsText, remarks }, s.business.name, s.business.phone, u.name))
+    const ok = await sendEmail(c.env, to, `Availability request ${code} – ${fmtDate(checkIn)} to ${fmtDate(checkOut)} – ${s.business.name}`, availabilityEmail({ ...vars, kids_ages: kidsAges, rooms: roomsText, remarks }, s.business.name, s.business.phone, u.name), { reveal: true })
     if (ok) sentTo.email.push(to)
   }
 

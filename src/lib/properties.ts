@@ -85,18 +85,25 @@ export async function smartSearch(env: Env, text: string): Promise<{ filters: Se
 
 // ---- Database search ----
 
-export async function searchProperties(env: Env, f: SearchFilters, limit = 60, staffRates = false, destinationAliases?: string[]): Promise<PropertyCard[]> {
+export async function searchProperties(env: Env, f: SearchFilters, limit = 60, staffRates = false, destinationAliases?: string[], realNames = false): Promise<PropertyCard[]> {
   const where: string[] = ["p.status = 'live'"]
   const binds: (string | number)[] = []
   if (f.destination) {
     if (destinationAliases?.length) { where.push(`p.destination IN (${placeholders(destinationAliases.length)})`); binds.push(...destinationAliases) }
     else { where.push('p.destination = ?'); binds.push(f.destination) }
   }
-  // Keyword: every word must appear in the name, destination or address (case-insensitive).
+  // Keyword: every word must appear in the public name or destination (case-insensitive). For non-admins never
+  // the real name or address: a match would tell them which alias hides a resort they know (lib/privacy.ts).
   for (const word of (f.kw ?? '').split(' ').filter(Boolean).slice(0, 5)) {
     const like = `%${word.replace(/[\\%_]/g, (m) => '\\' + m)}%`
-    where.push("(p.name LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\' OR COALESCE(p.address, '') LIKE ? ESCAPE '\\')")
-    binds.push(like, like, like)
+    // Admins (realNames) also find a property by its real name or address.
+    if (realNames) {
+      where.push("(p.name LIKE ? ESCAPE '\\' OR COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\' OR COALESCE(p.address, '') LIKE ? ESCAPE '\\')")
+      binds.push(like, like, like, like)
+    } else {
+      where.push("(COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\')")
+      binds.push(like, like)
+    }
   }
   if (f.types?.length) { where.push(`COALESCE(p.stay_type, p.type) IN (${placeholders(f.types.length)})`); binds.push(...f.types) }
   if (f.rating) { where.push('p.rating_avg >= ?'); binds.push(f.rating) }
@@ -319,7 +326,8 @@ export async function propertyDoc(env: Env, p: PropertyRow): Promise<string> {
       `Amenities: ${am.join(', ') || 'standard'}. ${r.extra_bed ? `Extra bed available${r.extra_bed_rate ? ` at ₹${r.extra_bed_rate}/night` : ''}.` : 'No extra bed.'} ${r.description}`
   }
   const seasonLines = [...new Set(seasons.map((s) => `${s.name} (${s.start_date} to ${s.end_date})`))]
-  return `# ${p.name}
+  // The AI knowledge base only knows the public alias, so AI answers can't leak the real name (lib/privacy.ts).
+  return `# ${p.public_name || p.name}
 
 Type: ${stayTypeLabel(p)}${p.star_category ? `, ${p.star_category}-star` : ''}. Location: ${p.destination}, Kerala. ${p.address ?? ''}
 ${themes.length ? `Best for: ${themes.join(', ')}.` : ''} ${p.built_year ? `Built/renovated: ${p.built_year}.` : ''}

@@ -6,6 +6,7 @@
 //  3. let AI write the reply from those computed figures only.
 // AI never makes up a price: every number in the reply comes from step 2.
 
+import { nameMatchSql } from './privacy'
 import type { Env } from '../env'
 import { aiJson, aiText } from './ai'
 import { all, roomAvailability } from './db'
@@ -241,7 +242,7 @@ export function allocateRooms<T extends { capacity: number; free: number; guestS
 }
 
 /** Search + availability + exact prices for the need. */
-export async function findOptions(env: Env, need: Need, showNet: boolean): Promise<AssistantResult> {
+export async function findOptions(env: Env, need: Need, showNet: boolean, realNames = false): Promise<AssistantResult> {
   const today = todayIST()
   const assumedDates = !need.checkIn
   const checkIn = need.checkIn ?? addDays(today, 7)
@@ -256,7 +257,7 @@ export async function findOptions(env: Env, need: Need, showNet: boolean): Promi
 
   const where: string[] = ["p.status = 'live'"]
   const args: (string | number)[] = []
-  if (need.propertyName) { where.push('p.name LIKE ?'); args.push(`%${need.propertyName}%`) }
+  if (need.propertyName) { where.push(nameMatchSql(realNames)); args.push(`%${need.propertyName}%`) }
   else if (need.destination) { where.push('p.destination = ?'); args.push(need.destination) }
   if (need.types?.length) { where.push(`COALESCE(p.stay_type, p.type) IN (${need.types.map(() => '?').join(', ')})`); args.push(...need.types) }
   if (need.pet) where.push('p.pet_friendly = 1')
@@ -338,8 +339,8 @@ function avgNet(r: RoomRow, ss: SeasonRate[], checkIn: string, checkOut: string)
 }
 
 /** Everything staff may need about one property (for "what's the cancellation policy at X?" questions). */
-export async function propertyInfo(env: Env, name: string, showContacts: boolean, showNet: boolean): Promise<Record<string, unknown> | null> {
-  const p = (await all<PropertyRow>(env, "SELECT * FROM properties WHERE name LIKE ? AND status != 'hidden' ORDER BY status = 'live' DESC LIMIT 1", `%${name}%`))[0]
+export async function propertyInfo(env: Env, name: string, showContacts: boolean, showNet: boolean, realNames = false): Promise<Record<string, unknown> | null> {
+  const p = (await all<PropertyRow>(env, `SELECT * FROM properties p WHERE ${nameMatchSql(realNames)} AND status != 'hidden' ORDER BY status = 'live' DESC LIMIT 1`, `%${name}%`))[0]
   if (!p) return null
   const rooms = await all<RoomRow>(env, 'SELECT * FROM rooms WHERE property_id = ? AND active = 1 ORDER BY base_rate', p.id)
   const pol = readPolicies(p.policies)

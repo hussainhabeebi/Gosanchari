@@ -1,3 +1,4 @@
+import { revealNames } from '../lib/privacy'
 // Quote-based approval snapshots. Never creates bookings, payments or inventory holds.
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { AppEnv } from '../env'
@@ -165,6 +166,8 @@ confirmationRoutes.get('/staff/confirmation-requests/:id/print',requireStaff,asy
  const r=await first<RequestRow>(c.env,'SELECT * FROM quotation_confirmation_requests WHERE id=?',int(c.req.param('id')))
  if(!r||!allowed(c,r)||r.status!=='approved')return c.notFound()
  c.header('Cache-Control','private, no-store')
+ // Admin-approved voucher: the guest is told the resort's real name, contact and location here.
+ revealNames(c)
  const d=parseJson<Details>(r.details,{} as Details)
  return c.html(voucherHtml({...d,admin_remarks:r.admin_remarks,payment_verified:true},{code:r.code,issued:r.decided_at}))
 })

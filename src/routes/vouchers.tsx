@@ -1,3 +1,4 @@
+import { revealNames } from '../lib/privacy'
 // Booking confirmation vouchers: staff request → admin approves (or sends back) → staff receive the approved
 // "Booking Confirmed" voucher under My vouchers. The approved voucher is a frozen snapshot of the booking.
 
@@ -185,6 +186,8 @@ voucherRoutes.get('/vouchers/:id', requireStaff, async (c) => {
   const v = await first<VoucherRow>(c.env, 'SELECT * FROM booking_vouchers WHERE id = ?', int(c.req.param('id')))
   if (!v || !(await canView(c, v))) return c.notFound()
   c.header('Cache-Control', 'private, no-store')
+  // The admin-approved voucher is where the guest learns the resort's real name, contact and location.
+  if (v.status === 'approved' && v.snapshot) revealNames(c)
   if (v.status === 'approved' && v.snapshot) return c.html(voucherHtml(parseJson<VoucherData>(v.snapshot, {} as VoucherData), { code: v.code, issued: v.decided_at }))
   const data = await voucherData(c.env, v.booking_id, { kids_ages: v.kids_ages, staff_remarks: v.staff_remarks, admin_remarks: v.admin_remarks })
   if (!data) return c.notFound()
@@ -215,6 +218,8 @@ async function guestVoucher(env: AppEnv['Bindings'], token: string): Promise<{ d
 voucherRoutes.get('/v/:token', async (c) => {
   const g = await guestVoucher(c.env, c.req.param('token'))
   if (!g) return c.notFound()
+  // The guest's approved voucher is where they learn the resort's real name, contact and location.
+  revealNames(c)
   c.header('Cache-Control', 'private, no-store')
   c.header('X-Robots-Tag', 'noindex')
   return c.html(voucherHtml(g.data, { code: g.code, issued: g.issued }))

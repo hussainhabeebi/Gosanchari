@@ -1,3 +1,4 @@
+import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
 // B2B rate entry: a focused page for the Data Entry role (and anyone granted it) to view, enter and edit the
 // B2B / net rates resorts send, without the wider property editor. Three separate permissions:
 //   view_b2b_rates   — see the page and the B2B figures
@@ -107,7 +108,7 @@ b2bRateRoutes.get('/admin/b2b-rates', requirePerm('view_b2b_rates'), async (c) =
     `SELECT p.id, p.name, p.destination, p.status, p.b2b_valid_from, p.b2b_valid_to,
        (SELECT COUNT(*) FROM rooms r WHERE r.property_id = p.id AND r.active = 1) AS room_count,
        (SELECT COUNT(*) FROM rooms r WHERE r.property_id = p.id AND r.active = 1 AND (r.net_rate > 0 OR EXISTS (SELECT 1 FROM season_rates s WHERE s.room_id = r.id AND s.net_rate > 0))) AS with_rate
-     FROM properties p ${q ? 'WHERE p.name LIKE ? OR p.destination LIKE ?' : ''} ORDER BY p.name LIMIT 500`,
+     FROM properties p ${q ? `WHERE ${nameMatchSql(canSeeRealNames(c.get('user')))} OR p.destination LIKE ?` : ''} ORDER BY p.name LIMIT 500`,
     ...(q ? [`%${q}%`, `%${q}%`] : []),
   )
   return page(c, { title: 'B2B rates', area: 'admin', active: 'b2b-rates' }, (

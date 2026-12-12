@@ -8,6 +8,7 @@ import { NONCE, secureHeaders } from 'hono/secure-headers'
 import { csrf } from 'hono/csrf'
 import type { AppEnv, Env, JobMessage } from './env'
 import { sessionMiddleware } from './lib/auth'
+import { applyNameMask } from './lib/privacy'
 import { page } from './views/layout'
 import { publicRoutes } from './routes/public'
 import { bookingDocRoutes } from './routes/booking-docs'
@@ -97,6 +98,8 @@ app.use('*', (c, next) => (c.req.path === '/chat/ws' ? next() : security(c, next
 // Form posts must come from our own pages (webhooks use JSON and verify signatures).
 app.use('*', csrf())
 app.use('*', sessionMiddleware)
+// Only admins see real resort names; everyone else gets the public alias (lib/privacy.ts).
+app.use('*', (c, next) => (c.req.path === '/chat/ws' ? next() : applyNameMask(c, next)))
 
 // Live chat: WebSocket to the visitor's chat room Durable Object.
 app.get('/chat/ws', async (c) => {

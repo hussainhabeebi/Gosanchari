@@ -1,3 +1,4 @@
+import { canSeeRealNames } from '../lib/privacy'
 import { reviewEligibleSql, isReviewCheckoutPast } from '../lib/booking-reviews'
 import { QuotationArchiveDialog } from '../lib/quotation-archive'
 import { REVIEW_STATUS_SQL, QuotationStatus, quotationReviewHistory, ReviewHistory } from '../lib/quotation-review'
@@ -53,7 +54,7 @@ opsRoutes.get('/staff/finder', requirePerm('manage_quotes'), async (c) => {
   const searched = FINDER_SEARCH_KEYS.some((k) => (c.req.query(k) ?? '').trim() !== '')
   const invalidDates = !!(c.req.query('checkIn') && c.req.query('checkOut') && (!f.checkIn || !f.checkOut))
   // Search returns the ordered list (cheap, batched); rooms, pricing and availability load only for the 20 shown.
-  const all_ = !searched || invalidDates ? [] : await searchProperties(c.env, f, 300, true)
+  const all_ = !searched || invalidDates ? [] : await searchProperties(c.env, f, 300, true, undefined, canSeeRealNames(c.get('user')))
   const results = all_.slice((pageNo - 1) * FINDER_PAGE, pageNo * FINDER_PAGE)
   const hasMore = all_.length > pageNo * FINDER_PAGE
   const ids = results.map((r) => r.id)

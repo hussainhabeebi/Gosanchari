@@ -7,7 +7,7 @@ vi.mock('cloudflare:workers', () => ({ DurableObject: class {} }))
 describe('rooms and guest capacity on the public site', () => {
   it('sums active rooms and capacity, ignores inactive rooms, and shows them on cards and the stay page', async () => {
     const f = appFixture()
-    const id = Number(f.db.prepare("INSERT INTO properties(slug,name,type,destination,status,featured,facilities) VALUES('cap-test','Capacity Test Villa','villa','Munnar','live',1,'[\"pool\"]')").run().lastInsertRowid)
+    const id = Number(f.db.prepare("INSERT INTO properties(slug,name,public_name,public_slug,type,destination,status,featured,facilities) VALUES('cap-test','Real Capacity Villa','Capacity Test Villa','cap-test-gs','villa','Munnar','live',1,'[\"pool\"]')").run().lastInsertRowid)
     const room = (name: string, units: number, capacity: number, base: number | null, active = 1) =>
       f.db.prepare('INSERT INTO rooms(property_id,name,base_rate,units,capacity,base_guests,active) VALUES(?,?,5000,?,?,?,?)').run(id, name, units, capacity, base, active)
     room('Deluxe', 6, 3, 2)      // 6 rooms, up to 18 guests

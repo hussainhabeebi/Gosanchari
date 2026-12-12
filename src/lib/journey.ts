@@ -33,14 +33,14 @@ export const JOURNEY_LABELS: Record<JourneyKind, string> = {
 type Vars = Record<string, string | number | null | undefined>
 
 /** Queue one automatic WhatsApp message (text, or Meta template when one is configured). Returns the text sent. */
-export async function sendJourneyMessage(env: Env, kind: JourneyKind, to: string, vars: Vars, opts: { document?: { link: string; filename: string }; settings?: Settings; ref?: string } = {}): Promise<string> {
+export async function sendJourneyMessage(env: Env, kind: JourneyKind, to: string, vars: Vars, opts: { document?: { link: string; filename: string }; settings?: Settings; ref?: string; reveal?: boolean } = {}): Promise<string> {
   const s = opts.settings ?? (await getSettings(env))
   const text = fillTemplate(s.whatsapp_templates[kind], vars)
   const t = approvedTemplate(s, kind)
   const params = t ? (t.params.length ? t.params : JOURNEY_PARAMS[kind]).map((k) => paramValue(vars[k])) : undefined
   // A template without a Document header cannot carry the PDF; its text then links to the voucher instead.
   const document = opts.document && (!t || t.document) ? opts.document : undefined
-  await enqueue(env, { type: 'whatsapp', to, text, ...(t ? { template: t.name, params } : {}), ...(document ? { document } : {}), ...(opts.ref ? { ref: opts.ref } : {}) })
+  await enqueue(env, { type: 'whatsapp', to, text, ...(t ? { template: t.name, params } : {}), ...(document ? { document } : {}), ...(opts.ref ? { ref: opts.ref } : {}), ...(opts.reveal ? { reveal: true } : {}) })
   return text
 }
 
@@ -66,7 +66,7 @@ export async function sendVoucherToGuest(env: Env, kind: 'booking' | 'quote', re
   const file = voucherFileName(code)
   const text = await sendJourneyMessage(env, 'voucher_guest', v.guest_phone, {
     name: v.guest_name, property: v.resort_name, dates: `${fmtDate(v.check_in)} – ${fmtDate(v.check_out)}`, link, code,
-  }, { document: { link: `${link}/${file}`, filename: file } })
+  }, { document: { link: `${link}/${file}`, filename: file }, reveal: true }) // approved voucher: real name
   if (bookingId) await run(env, "INSERT INTO messages (booking_id, sender, channel, body) VALUES (?, 'system', 'whatsapp', ?)", bookingId, text)
   return true
 }
@@ -146,7 +146,8 @@ export const journeyOn = (s: Settings, kind: JourneyKind) => s.journey_enabled?.
 async function deliver(env: Env, kind: JourneyKind, st: JourneyStay, vars: Vars, s: Settings): Promise<boolean> {
   if (!journeyOn(s, kind)) return false
   if (!(await claim(env, kind, st))) return false
-  const text = await sendJourneyMessage(env, kind, st.phone, vars, { settings: s })
+  // Confirmed stays only (the guest already has the approved voucher), so the real name may be used.
+  const text = await sendJourneyMessage(env, kind, st.phone, vars, { settings: s, reveal: true })
   if (st.source === 'booking') await run(env, "INSERT INTO messages (booking_id, sender, channel, body) VALUES (?, 'system', 'whatsapp', ?)", st.source_id, text)
   return true
 }
