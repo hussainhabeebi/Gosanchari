@@ -136,7 +136,7 @@ export function buildMasker(rows: PrivacyRow[], destinations: string[] = []): Ma
 }
 
 // One masker per isolate, refreshed every minute and right after a property is saved.
-let cached: { at: number; masker: Masker } | null = null
+let cached: { at: number; masker: Masker; rows: PrivacyRow[]; dests: string[] } | null = null
 let loading: Promise<Masker> | null = null
 const TTL_MS = 60_000
 
@@ -144,7 +144,16 @@ export function bustMasker(): void {
   cached = null
 }
 
-export async function getMasker(env: Env): Promise<Masker> {
+/** The masker for everyone except admins. With `reveal`, those properties keep their real name (the guest's own
+ *  confirmed booking and its payment page) while every other property stays masked. */
+export async function getMasker(env: Env, reveal: number[] = []): Promise<Masker> {
+  const full = await loadMasker(env)
+  if (!reveal.length || !cached) return full
+  const skip = new Set(reveal)
+  return buildMasker(cached.rows.filter((r) => !skip.has(r.id)), cached.dests)
+}
+
+async function loadMasker(env: Env): Promise<Masker> {
   if (cached && Date.now() - cached.at < TTL_MS) return cached.masker
   if (!loading) {
     loading = (async () => {
@@ -159,8 +168,9 @@ export async function getMasker(env: Env): Promise<Masker> {
         r.public_name = r.public_name?.trim() || defaultPublicName(r)
         r.public_slug = r.public_slug?.trim() || defaultPublicSlug(r)
       }
-      const masker = buildMasker(rows, (dests.results ?? []).map((d) => d.name))
-      cached = { at: Date.now(), masker }
+      const destNames = (dests.results ?? []).map((d) => d.name)
+      const masker = buildMasker(rows, destNames)
+      cached = { at: Date.now(), masker, rows, dests: destNames }
       return masker
     })().finally(() => { loading = null })
   }
@@ -201,7 +211,7 @@ export const applyNameMask: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!loc && !maskBody) return
   let masker: Masker
   try {
-    masker = await getMasker(c.env)
+    masker = await getMasker(c.env, c.get('revealPropertyIds') ?? [])
   } catch (e) {
     console.error('name mask failed', e)
     return
@@ -218,6 +228,13 @@ export const applyNameMask: MiddlewareHandler<AppEnv> = async (c, next) => {
   // Clear first: Hono's setter would otherwise copy the old headers (stale content-length) onto the new response.
   c.res = undefined as unknown as Response
   c.res = new Response(body, { status: res.status, statusText: res.statusText, headers })
+}
+
+/** Show these properties' real names on this response only (the guest's own confirmed booking and its
+ *  payment page). Every other property on the page stays masked. */
+export function revealProperties(c: Context<AppEnv>, ids: (number | null | undefined)[]): void {
+  const list = ids.filter((id): id is number => typeof id === 'number' && id > 0)
+  if (list.length) c.set('revealPropertyIds', [...(c.get('revealPropertyIds') ?? []), ...list])
 }
 
 /** For routes that reveal the real name (approved vouchers). */

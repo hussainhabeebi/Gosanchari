@@ -72,5 +72,5 @@ export interface SessionUser {
 
 export type AppEnv = {
   Bindings: Env
-  Variables: { secureHeadersNonce?: string; user: SessionUser | null; sessionToken: string | null; agent: B2bAgent; revealNames?: boolean }
+  Variables: { secureHeadersNonce?: string; user: SessionUser | null; sessionToken: string | null; agent: B2bAgent; revealNames?: boolean; revealPropertyIds?: number[] }
 }

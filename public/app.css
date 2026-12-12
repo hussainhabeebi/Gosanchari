@@ -1317,3 +1317,8 @@ code { overflow-wrap: anywhere; }
   text-shadow: 0 1px 3px rgba(0,0,0,.55);
 }
 .gallery img, .room-gallery img, .pcard-img img { -webkit-user-drag: none; user-select: none; }
+
+/* Payment page: the stay being paid for (real resort name is shown here, see lib/privacy.ts) */
+.paylink-stay { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: var(--green-soft); }
+.paylink-stay p { margin: 2px 0; }
+.paylink-resort { font-size: 18px; }
