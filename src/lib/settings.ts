@@ -27,6 +27,7 @@ export const AI_FEATURES = {
   ask_ai: 'Ask AI (business questions)',
   review_insights: 'Review problem alerts and reply drafts',
   description_writer: 'Property description writer',
+  resort_email: 'Resort email writer (drafts emails to resorts in Resort contacts)',
   property_extract: 'Property quick fill (paste details, AI fills the form)',
   rate_sheet: 'Read B2B rate sheets (PDF / Word) into room and season rates',
   staff_assistant: 'Staff AI assistant (find properties and exact prices for a client)',
@@ -34,6 +35,27 @@ export const AI_FEATURES = {
   seo_suggest: 'SEO title & description suggestions',
 } as const
 export type AiFeature = keyof typeof AI_FEATURES
+
+/** Automatic messages to guests and resorts (see src/lib/journey.ts). */
+export const JOURNEY_KINDS = ['availability_check', 'voucher_guest', 'checkin_day', 'stay_check', 'review_request'] as const
+export type JourneyKind = (typeof JOURNEY_KINDS)[number]
+/** Messages that can have an automatically created Meta template. */
+export type WaTemplateKind = JourneyKind | 'staff_alert' | 'otp'
+export interface WaTemplateInfo {
+  name: string
+  /** PENDING, APPROVED, REJECTED, PAUSED, DISABLED, or ERROR when Meta refused to create it. */
+  status: string
+  category?: string
+  /** Our {placeholders}, in the order of the template's {{1}}, {{2}}… */
+  params: string[]
+  /** Template has a Document header (the voucher PDF). */
+  document: boolean
+  /** Short hash of the text the template was made from, so a changed text gets a new template. */
+  hash: string
+  reason?: string
+  created_at: string
+}
+export type NotifyEvent = 'new_enquiry' | 'booking' | 'quote_accepted' | 'refund_request' | 'low_review' | 'daily_summary' | 'rate_expiry' | 'voucher_request' | 'availability_check'
 
 export interface Settings {
   business: {
@@ -55,17 +77,24 @@ export interface Settings {
     hold_minutes: number // how long an unconfirmed (pending) booking keeps its rooms
     quote_validity_days: number
   }
-  whatsapp_templates: Record<'confirmation' | 'reminder' | 'quote' | 'followup' | 'otp' | 'checkin', string>
+  whatsapp_templates: Record<'confirmation' | 'reminder' | 'quote' | 'followup' | 'otp' | 'checkin' | 'staff_alert' | JourneyKind, string>
+  /** Templates created in Meta from Admin → WhatsApp, with their approval status. */
+  wa_templates: Partial<Record<WaTemplateKind, WaTemplateInfo>>
+  /** On/off switch per automatic guest message (all on by default). */
+  journey_enabled: Partial<Record<JourneyKind, boolean>>
+  /** Meta-approved WhatsApp template name per automatic message (optional). Needed when the guest/resort has not
+   *  messaged us in the last 24 hours; without a name the plain text above is sent. */
+  whatsapp_meta_templates: Partial<Record<JourneyKind, string>>
   owner_whatsapp: string
   email: { from: string; reply_to: string }
-  notifications: Record<'new_enquiry' | 'booking' | 'quote_accepted' | 'refund_request' | 'low_review' | 'daily_summary' | 'rate_expiry' | 'voucher_request', Role[]>
+  notifications: Record<NotifyEvent, Role[]>
   ai: {
     features: Record<AiFeature, boolean>
     assistant_welcome: string
     assistant_tone: string
     handoff_topics: string[]
     daily_limit: number
-    models: { small: string; large: string; embed: string; whisper: string; translate: string; vision: string; fallback: string; gemini: string }
+    models: { small: string; large: string; embed: string; whisper: string; translate: string; vision: string; fallback: string; gemini: string; gemini_pro: string }
     /** 'auto' = Gemini for text when an API key is saved, else Workers AI; 'workers' = always Workers AI. */
     provider: 'auto' | 'workers'
   }
@@ -97,7 +126,16 @@ export const DEFAULT_SETTINGS: Settings = {
     quote: 'Hi {name}, here is your quote from Go Sanchari: {link} (valid till {valid}).',
     followup: 'Hi {name}, just checking if you had a chance to look at the quote for {property}. Happy to help!',
     otp: 'Your Go Sanchari login code is {code}. It expires in 10 minutes.',
+    availability_check: 'Hello {property} team, this is Go Sanchari. Please confirm room availability:\n\nRef: {code}\nCheck-in: {checkin}\nCheck-out: {checkout} ({nights} nights)\nAdults: {adults}\nKids: {kids} (age: {kids_ages})\nRooms: {rooms}\nRemarks: {remarks}\n\nPlease reply with availability and rates. Thank you! – {staff}, Go Sanchari',
+    staff_alert: 'Go Sanchari team update:\n\n{text}\n\nOpen the portal for details.',
+    voucher_guest: 'Hi {name}, your booking at {property} ({dates}) is CONFIRMED. Your booking confirmation voucher (PDF) is attached. View online: {link} – Go Sanchari',
+    checkin_day: 'Good morning {name}! Today is your check-in at {property}. Check-in from {time}. Location: {map}. Resort contact: {contact}. Have a wonderful stay! – Go Sanchari',
+    stay_check: 'Hi {name}, hope you have settled in well at {property}. Is the room okay and is everything fine with your stay? Just reply here if you need anything – we are happy to help. – Go Sanchari',
+    review_request: 'Hi {name}, thank you for staying at {property} with Go Sanchari! We hope everything was good. Could you spare a minute to share your experience? Review link: {link}',
   },
+  whatsapp_meta_templates: {},
+  wa_templates: {},
+  journey_enabled: {},
   owner_whatsapp: '',
   email: { from: 'Go Sanchari <hello@gosanchari.com>', reply_to: 'hello@gosanchari.com' },
   notifications: {
@@ -109,6 +147,7 @@ export const DEFAULT_SETTINGS: Settings = {
     daily_summary: ['admin'],
     rate_expiry: ['admin'],
     voucher_request: ['admin'],
+    availability_check: ['admin'],
   },
   ai: {
     features: Object.fromEntries(Object.keys(AI_FEATURES).map((k) => [k, true])) as Record<AiFeature, boolean>,
@@ -125,6 +164,8 @@ export const DEFAULT_SETTINGS: Settings = {
       vision: '@cf/llava-hf/llava-1.5-7b-hf',
       fallback: '@cf/meta/llama-3.1-8b-instruct-fast',
       gemini: 'gemini-2.5-flash',
+      /** "Read carefully" in property quick fill: slower, better on messy scanned brochures. */
+      gemini_pro: 'gemini-2.5-pro',
     },
     provider: 'auto',
   },
@@ -145,12 +186,19 @@ function deepMerge<T>(base: T, over: unknown): T {
 
 export async function getSettings(env: Env): Promise<Settings> {
   const cached = await env.KV.get(CACHE_KEY, 'json').catch(() => null)
-  if (cached) return deepMerge(DEFAULT_SETTINGS, cached)
+  if (cached) return upgrade(deepMerge(DEFAULT_SETTINGS, cached))
   const rows = await env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>()
   const stored: Record<string, unknown> = {}
   for (const r of rows.results) stored[r.key] = parseJson(r.value, null)
   await env.KV.put(CACHE_KEY, JSON.stringify(stored), { expirationTtl: 300 }).catch(() => {})
-  return deepMerge(DEFAULT_SETTINGS, stored)
+  return upgrade(deepMerge(DEFAULT_SETTINGS, stored))
+}
+
+/** Older saved texts: "{kids}{kids_ages}" put two variables side by side, which Meta templates do not allow. */
+function upgrade(s: Settings): Settings {
+  const t = s.whatsapp_templates.availability_check
+  if (t?.includes('{kids}{kids_ages}')) s.whatsapp_templates = { ...s.whatsapp_templates, availability_check: t.replace('{kids}{kids_ages}', '{kids} (age: {kids_ages})') }
+  return s
 }
 
 export async function saveSetting(env: Env, key: keyof Settings, value: unknown): Promise<void> {
@@ -175,8 +223,27 @@ export interface Content {
   faqs: Faq[]
   about: string
   policies: { privacy: string; cancellation: string; terms: string }
+  recommended_property_ids: number[]
   featured_review_ids: number[]
 }
+
+export const DEFAULT_ABOUT = `More Than a Stay. A Friend for Every Journey.
+
+At *Go Sanchari*, we believe every journey deserves to be special. With over 10 years of experience in the travel industry, we started with one mission: to help people enjoy quality stays at affordable prices, with trust and peace of mind.
+
+We personally check our properties and choose stays with good guest reviews. From families and couples to groups, we help everyone find the right stay for their budget, backed by booking confirmation and *24/7 customer support*.
+
+Our AI-powered website makes travel planning feel like talking to a friend. Share your ideas, ask questions, discuss your budget, and let us help you find a stay that suits your dreams.
+
+Today, we serve destinations like Munnar, Vagamon, Wayanad, Ooty, Kodaikanal, and Alappuzha. Tomorrow, wherever your dreams take you, we want to help you get there.
+
+*Our relationship doesn't end at checkout.* We want to be your family friend, your travel companion, and the helping hand behind your dream journeys.
+
+We don't just want to show you the way. We want to walk beside you, help you discover beautiful places, and make every journey memorable.
+
+Your Dreams. Your Journey. Our Happiness.
+
+*Go Sanchari — Your Travel Friend, Wherever You Go.*`
 
 export const DEFAULT_CONTENT: Content = {
   hero: {
@@ -195,8 +262,9 @@ export const DEFAULT_CONTENT: Content = {
     { icon: '📝', title: 'Free, no-obligation quotes', text: 'Send an enquiry — no payment needed until you confirm.' },
   ],
   faqs: [],
-  about: '',
+  about: DEFAULT_ABOUT,
   policies: { privacy: '', cancellation: '', terms: '' },
+  recommended_property_ids: [],
   featured_review_ids: [],
 }
 

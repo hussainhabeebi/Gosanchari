@@ -185,7 +185,14 @@ const MASKED_TYPES = /^(text\/(html|plain|calendar|csv)|application\/(json|xml)|
  *  A route can call c.set('revealNames', true) to send its response unmasked (approved vouchers). */
 export const applyNameMask: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next()
-  if (canSeeRealNames(c.get('user')) || c.get('revealNames')) return
+  if (canSeeRealNames(c.get('user')) || c.get('revealNames')) {
+    // Unmasked pages must never be kept by a shared cache and served to someone else.
+    const cc = c.res?.headers.get('cache-control')
+    if (cc && /\bpublic\b/i.test(cc) && c.res.status !== 101) {
+      try { c.res.headers.set('cache-control', 'private, no-store') } catch { /* immutable headers (static assets) */ }
+    }
+    return
+  }
   const res = c.res
   if (!res || res.status === 101) return
   const loc = res.headers.get('location')

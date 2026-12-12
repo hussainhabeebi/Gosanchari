@@ -68,7 +68,7 @@ function fixture(role: string | null) {
   for (const file of readdirSync('migrations').filter((f: string) => f.endsWith('.sql')).sort()) db.exec(readFileSync('migrations/' + file, 'utf8'))
   db.exec(readFileSync('seed/seed.sql', 'utf8'))
   // Seed data runs after the migration: give every property its alias the same way the migration does.
-  db.exec(readFileSync('migrations/0022_name_privacy.sql', 'utf8').replace(/ALTER TABLE[^;]+;/g, '').replace(/CREATE UNIQUE INDEX[^;]+;/g, ''))
+  db.exec(readFileSync('migrations/0036_name_privacy.sql', 'utf8').replace(/ALTER TABLE[^;]+;/g, '').replace(/CREATE UNIQUE INDEX[^;]+;/g, ''))
   const property = db.prepare("SELECT * FROM properties WHERE status='live' AND lat IS NOT NULL ORDER BY id LIMIT 1").get() as { id: number; slug: string; name: string; public_name: string; public_slug: string; lat: number; address: string | null }
   const DB = { prepare(sql: string) {
     let values: any[] = []

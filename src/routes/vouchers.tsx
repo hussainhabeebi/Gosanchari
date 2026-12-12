@@ -9,6 +9,9 @@ import { Empty, Field, Pill, Table, Tabs } from '../views/components'
 import { permissionsFor, requirePerm, requireStaff } from '../lib/auth'
 import { all, enqueue, first, insertId, logActivity, notifyStaff } from '../lib/db'
 import { voucherData, voucherHtml, type VoucherData } from '../lib/vouchers'
+import { voucherPdf } from '../lib/voucher-pdf'
+import { sendVoucherToGuest, voucherFileName } from '../lib/journey'
+import { getSettings } from '../lib/settings'
 import { fmtDate, fmtDateTime, int, money, nowIso, parseJson, refCode, str } from '../lib/util'
 import { form, redirectMsg } from './helpers'
 
@@ -138,7 +141,7 @@ async function pendingVoucher(c: Context<AppEnv>) {
 async function tellRequester(c: Context<AppEnv>, userId: number | null, text: string) {
   if (!userId) return
   const u = await first<{ phone: string | null; notify_settings: string }>(c.env, 'SELECT phone, notify_settings FROM users WHERE id = ? AND active = 1', userId)
-  if (u?.phone && parseJson<Record<string, boolean>>(u.notify_settings, {}).voucher_request !== false) await enqueue(c.env, { type: 'whatsapp', to: u.phone, text })
+  if (u?.phone && parseJson<Record<string, boolean>>(u.notify_settings, {}).voucher_request !== false) await enqueue(c.env, { type: 'whatsapp', to: u.phone, text, audience: 'staff' })
 }
 
 voucherRoutes.post('/admin/vouchers/:id/approve', requirePerm('approve_vouchers'), async (c) => {
@@ -157,8 +160,10 @@ voucherRoutes.post('/admin/vouchers/:id/approve', requirePerm('approve_vouchers'
   const won = await c.env.DB.prepare("UPDATE booking_vouchers SET status='approved',admin_remarks=?,snapshot=?,decided_by=?,decided_at=? WHERE id=? AND status='pending' RETURNING id").bind(adminRemarks,JSON.stringify({...data,payment_verified:true}),u.id,nowIso(),v.id).first()
   if(!won) return redirectMsg(c,'/admin/vouchers',{err:'Another Admin already decided this request.'})
   await logActivity(c.env, u.id, 'voucher.approved', 'booking', v.booking_id, { voucher: v.code })
+  // The guest gets the "Booking Confirmed" voucher PDF on WhatsApp straight away.
+  const toGuest = await sendVoucherToGuest(c.env, 'booking', v.id, v.code, data, v.booking_id)
   await tellRequester(c, v.requested_by, `Voucher ${v.code} for ${v.guest_name} (booking ${v.booking_code}) is approved — Booking Confirmed. Open it: ${c.env.SITE_URL}/vouchers/${v.id}`)
-  return redirectMsg(c, '/admin/vouchers', { ok: `Voucher ${v.code} approved. ${v.guest_name}’s booking is confirmed and the voucher is in the staff member’s My vouchers.` })
+  return redirectMsg(c, '/admin/vouchers', { ok: `Voucher ${v.code} approved. ${v.guest_name}’s booking is confirmed${toGuest ? ', the voucher PDF was sent to the guest on WhatsApp' : ''} and it is in the staff member’s My vouchers.` })
 })
 
 voucherRoutes.post('/admin/vouchers/:id/reject', requirePerm('approve_vouchers'), async (c) => {
@@ -190,6 +195,60 @@ voucherRoutes.get('/vouchers/:id', requireStaff, async (c) => {
     ? `NOT VALID — sent back by admin${v.reject_reason ? `: ${v.reject_reason}` : ''}. Do not share with the guest.`
     : 'PREVIEW — waiting for admin approval. Not valid until approved; do not share with the guest.'
   return c.html(voucherHtml(data, { code: v.code, issued: null, draft: banner }))
+})
+
+// ---------- Guest copy (public link sent on WhatsApp) ----------
+/** The approved voucher behind a guest link, or null. */
+async function guestVoucher(env: AppEnv['Bindings'], token: string): Promise<{ data: VoucherData; code: string; issued: string | null } | null> {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null
+  const link = await first<{ kind: 'booking' | 'quote'; ref_id: number }>(env, 'SELECT kind, ref_id FROM guest_voucher_links WHERE token = ?', token)
+  if (!link) return null
+  if (link.kind === 'booking') {
+    const v = await first<{ code: string; status: string; snapshot: string | null; decided_at: string | null; booking_status: string }>(
+      env, 'SELECT v.code, v.status, v.snapshot, v.decided_at, b.status AS booking_status FROM booking_vouchers v JOIN bookings b ON b.id = v.booking_id WHERE v.id = ?', link.ref_id,
+    )
+    if (!v || v.status !== 'approved' || !v.snapshot || v.booking_status === 'cancelled') return null
+    return { data: parseJson<VoucherData>(v.snapshot, {} as VoucherData), code: v.code, issued: v.decided_at }
+  }
+  const r = await first<{ code: string; status: string; details: string; admin_remarks: string; decided_at: string | null }>(env, 'SELECT code, status, details, admin_remarks, decided_at FROM quotation_confirmation_requests WHERE id = ?', link.ref_id)
+  if (!r || r.status !== 'approved') return null
+  return { data: { ...parseJson<VoucherData>(r.details, {} as VoucherData), admin_remarks: r.admin_remarks, payment_verified: true }, code: r.code, issued: r.decided_at }
+}
+
+voucherRoutes.get('/v/:token', async (c) => {
+  const g = await guestVoucher(c.env, c.req.param('token'))
+  if (!g) return c.notFound()
+  // The guest's approved voucher is where they learn the resort's real name, contact and location.
+  revealNames(c)
+  c.header('Cache-Control', 'private, no-store')
+  c.header('X-Robots-Tag', 'noindex')
+  return c.html(voucherHtml(g.data, { code: g.code, issued: g.issued }))
+})
+
+voucherRoutes.get('/v/:token/:file', async (c) => {
+  const g = await guestVoucher(c.env, c.req.param('token'))
+  if (!g) return c.notFound()
+  const s = await getSettings(c.env)
+  const pdf = voucherPdf(g.data, { code: g.code, issued: g.issued, business: { name: s.business.name, phone: s.business.phone } })
+  return new Response(pdf, {
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${voucherFileName(g.code)}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Robots-Tag': 'noindex',
+    },
+  })
+})
+
+// Resend the approved voucher to the guest (e.g. after a wrong number was corrected).
+voucherRoutes.post('/vouchers/:id/send-guest', requirePerm('manage_bookings'), async (c) => {
+  const v = await first<VoucherRow>(c.env, 'SELECT * FROM booking_vouchers WHERE id = ?', int(c.req.param('id')))
+  if (!v || !(await canView(c, v))) return c.notFound()
+  const back = `/staff/bookings/${v.booking_id}`
+  if (v.status !== 'approved' || !v.snapshot) return redirectMsg(c, back, { err: 'Only an approved voucher can be sent to the guest.' })
+  const ok = await sendVoucherToGuest(c.env, 'booking', v.id, v.code, parseJson<VoucherData>(v.snapshot, {} as VoucherData), v.booking_id)
+  await logActivity(c.env, c.get('user')!.id, 'voucher.sent_to_guest', 'booking', v.booking_id, { voucher: v.code })
+  return redirectMsg(c, back, ok ? { ok: `Voucher ${v.code} sent to the guest on WhatsApp.` } : { err: 'The booking has no guest phone number.' })
 })
 
 /** Latest voucher of a booking, for the booking page. */

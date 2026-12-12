@@ -4,14 +4,26 @@ import type { Env } from '../env'
 import { aiText } from '../lib/ai'
 import { all, enqueue, first, insertId, notifyStaff, run } from '../lib/db'
 import { expireHolds } from '../lib/bookings'
+import { eveningJourney, morningJourney } from '../lib/journey'
+import { refreshTemplateStatus } from '../lib/whatsapp'
+import { expireLinks, reconcileStale } from '../lib/payment-links'
 import { fillTemplate } from '../lib/integrations'
 import { rateExpiryReminder } from '../lib/rate-expiry'
+import { autoSyncConnections } from '../lib/property-share'
 import { getSettings } from '../lib/settings'
 import { fmtDate, moneyShort, nowIso, todayIST } from '../lib/util'
 
 export async function handleScheduled(controller: ScheduledController, env: Env): Promise<void> {
   if (controller.cron === '30 2 * * 1') return weekly(env)
+  if (controller.cron === EVENING_CRON) return evening(env)
   return daily(env)
+}
+
+/** 13:30 UTC = 19:00 IST: evening "is the room / stay okay?" check and review links after check-out. */
+export const EVENING_CRON = '30 13 * * *'
+
+export async function evening(env: Env): Promise<void> {
+  await eveningJourney(env, todayIST())
 }
 
 export async function daily(env: Env): Promise<void> {
@@ -21,7 +33,10 @@ export async function daily(env: Env): Promise<void> {
 
   // 1. Housekeeping (rules only).
   await expireHolds(env)
-  await run(env, "UPDATE quotations SET status = 'expired', updated_at = ? WHERE status IN ('sent','viewed','changes_requested') AND valid_till < ?", nowIso(), today)
+  // Payment links: confirm payments whose webhook was missed, then close links past their date.
+  await reconcileStale(env, 100).catch(() => 0)
+  await expireLinks(env)
+  await run(env, "UPDATE quotations SET status = 'expired', updated_at = ? WHERE archived_at IS NULL AND status IN ('sent','viewed','changes_requested') AND valid_till < ?", nowIso(), today)
   await run(env, "DELETE FROM blocked_dates WHERE quotation_id IN (SELECT id FROM quotations WHERE status IN ('expired','declined'))")
   await run(env, "UPDATE bookings SET status = 'completed', updated_at = ? WHERE status IN ('confirmed','checked_in') AND check_out < ?", nowIso(), today)
 
@@ -39,13 +54,10 @@ export async function daily(env: Env): Promise<void> {
     await run(env, 'UPDATE bookings SET reminder_sent_at = ? WHERE id = ?', nowIso(), b.id)
   }
 
-  // 3. Ask yesterday's leavers for a review.
-  const left = await all<{ id: number; guest_name: string; guest_phone: string; property_name: string }>(
-    env,
-    "SELECT b.id, b.guest_name, b.guest_phone, p.name AS property_name FROM bookings b JOIN properties p ON p.id = b.property_id WHERE b.check_out = ? AND b.status IN ('completed','checked_in','confirmed') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.booking_id = b.id)",
-    todayIST(-1),
-  )
-  for (const b of left) await enqueue(env, { type: 'whatsapp', to: b.guest_phone, text: `Hi ${b.guest_name}, hope you enjoyed ${b.property_name}! Could you leave a quick review? ${env.SITE_URL}/my/review/${b.id}` })
+  // 3. Check-in day: good-morning reminder to every guest arriving today (bookings and approved confirmations).
+  //    (The evening stay check and the review link after check-out go out from the 19:00 run.)
+  await morningJourney(env, today)
+  await refreshTemplateStatus(env).catch(() => false)
 
   // 4. Review summaries — only for properties with new approved reviews since the last summary.
   const props = await all<{ id: number }>(
@@ -58,7 +70,7 @@ export async function daily(env: Env): Promise<void> {
   const pending = await all<{ id: number; staff_id: number | null; enquiry_id: number | null; guest_name: string; phone: string | null; code: string; view_count: number }>(
     env,
     `SELECT q.id, q.staff_id, q.enquiry_id, q.guest_name, q.phone, q.code, q.view_count FROM quotations q
-     WHERE q.status IN ('sent','viewed') AND q.sent_at < ? AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.quotation_id = q.id AND t.status = 'open')`,
+     WHERE q.archived_at IS NULL AND q.status IN ('sent','viewed') AND q.sent_at < ? AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.quotation_id = q.id AND t.status = 'open')`,
     new Date(Date.now() - 20 * 3600_000).toISOString(),
   )
   const dueAt = new Date(Date.parse(today + 'T10:00:00+05:30')).toISOString()
@@ -66,7 +78,7 @@ export async function daily(env: Env): Promise<void> {
     const id = await insertId(env, 'INSERT INTO tasks (assigned_to, enquiry_id, quotation_id, guest_name, phone, reason, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)', q.staff_id, q.enquiry_id, q.id, q.guest_name, q.phone, `Follow up on quote ${q.code}${q.view_count ? ` (viewed ${q.view_count}×)` : ' (not opened yet)'}`, dueAt)
     await enqueue(env, { type: 'followup_draft', taskId: id })
   }
-  const undrafted = await all<{ id: number }>(env, "SELECT id FROM tasks WHERE status = 'open' AND draft_message IS NULL AND due_at <= ? LIMIT 200", new Date(Date.parse(today + 'T23:59:59+05:30')).toISOString())
+  const undrafted = await all<{ id: number }>(env, "SELECT id FROM tasks WHERE NOT EXISTS(SELECT 1 FROM quotations q WHERE q.id=tasks.quotation_id AND q.archived_at IS NOT NULL) AND status = 'open' AND draft_message IS NULL AND due_at <= ? LIMIT 200", new Date(Date.parse(today + 'T23:59:59+05:30')).toISOString())
   for (const t of undrafted) await enqueue(env, { type: 'followup_draft', taskId: t.id })
 
   // 6. Season / off-season rates ending in 30 days, 7 days or today with no newer rates entered.
@@ -75,6 +87,9 @@ export async function daily(env: Env): Promise<void> {
 
   // 7. Daily summary for the owner.
   await dailySummary(env)
+
+  // 8. Property details to connected services (e.g. LeadVyne) with daily sync on.
+  await autoSyncConnections(env)
 }
 
 export async function dailySummary(env: Env): Promise<string> {
@@ -103,7 +118,7 @@ export async function dailySummary(env: Env): Promise<string> {
   const numbers = facts.match(/\d+(?:\.\d+)?/g) ?? []
   const body = phrased && numbers.every((n) => phrased.includes(n)) ? phrased : facts
   await run(env, "INSERT INTO insights (kind, period, body, data) VALUES ('daily_summary', ?, ?, ?)", y, body, JSON.stringify(k ?? {}))
-  if (s.owner_whatsapp) await enqueue(env, { type: 'whatsapp', to: s.owner_whatsapp, text: body })
+  if (s.owner_whatsapp) await enqueue(env, { type: 'whatsapp', to: s.owner_whatsapp, text: body, audience: 'staff' })
   await notifyStaff(env, 'daily_summary', body)
   return body
 }

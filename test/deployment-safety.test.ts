@@ -2,6 +2,8 @@
 import {readFileSync} from 'node:fs'
 // @ts-expect-error Production CLI module, tested with injected IO and no real processes.
 import {deployProduction,PRODUCTION_D1_ID} from '../scripts/deploy.mjs'
+// @ts-expect-error Node-only build script.
+import {commandFor} from '../scripts/branch-deploy.mjs'
 import {describe,it,expect} from 'vitest'
 const config=readFileSync('wrangler.toml','utf8'),kvId='1234567890abcdef1234567890abcdef'
 function fixture(change:{config?:string;info?:any;kv?:any;migration?:number;deploy?:number}={}) {
@@ -30,5 +32,12 @@ describe('production deployment: existing resources only',()=>{
  })
  it('does not retry a failed deployment or run any provisioning/seeding commands',()=>{
   const f=fixture({deploy:1});expect(f.start).toThrow(/No retry/);expect(f.calls.filter(c=>c[0]==='deploy')).toHaveLength(1);expect(f.writes.at(-1)).toBe(config);expect(f.calls.flat()).not.toContain('create');expect(f.calls.flat()).not.toContain('execute')
+ })
+})
+
+describe('non-production branch deploy command',()=>{
+ it('deploys production only for main; every other branch is a dry run',()=>{
+  expect(commandFor('main')).toEqual(['node',['scripts/deploy.mjs']])
+  for(const b of ['','claude/x','feature/main','Main','main2']) expect(commandFor(b)).toEqual(['npx',['wrangler','deploy','--dry-run']])
  })
 })
