@@ -1,3 +1,4 @@
+import { revealProperties } from '../lib/privacy'
 import { gstLabel } from '../lib/quotation-pricing'
 // Guest pages (10–18): My trips, bookings, enquiries & quotes, saved, reviews, profile, help chat.
 
@@ -102,6 +103,7 @@ guestRoutes.get('/my/bookings', async (c) => {
     u.id, todayIST(),
   )
   const today = todayIST()
+  revealProperties(c, rows.filter(bookingRevealed).map((b) => b.property_id))
   return page(c, { title: 'My bookings', area: 'guest', active: 'bookings' }, (
     <>
       <h1>My bookings</h1>
@@ -126,6 +128,10 @@ guestRoutes.get('/my/bookings', async (c) => {
   ))
 })
 
+/** A confirmed (or paid) booking is the guest's final checkout: they may see the resort's real name, address
+ *  and map. A booking still on hold stays masked (lib/privacy.ts). */
+const bookingRevealed = (b: { status: string; amount_paid: number }) => ['confirmed', 'checked_in', 'completed'].includes(b.status) || b.amount_paid > 0
+
 // ---------- 12. Booking detail ----------
 guestRoutes.get('/my/bookings/:id', async (c) => {
   const u = c.get('user')!
@@ -137,6 +143,8 @@ guestRoutes.get('/my/bookings/:id', async (c) => {
     all<{ amount: number; status: string; created_at: string; gateway_payment_id: string | null }>(c.env, 'SELECT amount, status, created_at, gateway_payment_id FROM payments WHERE booking_id = ? ORDER BY id', b.id),
   ])
   const canChange = ['confirmed', 'pending'].includes(b.status) && b.check_in > todayIST()
+  const revealed = bookingRevealed(b)
+  if (revealed) revealProperties(c, [b.property_id])
   return page(c, { title: `Booking ${b.code}`, area: 'guest', active: 'bookings' }, (
     <div class="stack-lg">
       <a href="/my/bookings" class="small">← All bookings</a>
@@ -162,8 +170,10 @@ guestRoutes.get('/my/bookings/:id', async (c) => {
         </div>
         <div class="card">
           <h3>Getting there</h3>
-          <p>{b.address ?? b.destination}</p>
-          <a class="btn btn-sm" href={mapsLink(b)} target="_blank" rel="noopener">Open in Maps</a>
+          {revealed ? <>
+            <p>{b.address ?? b.destination}</p>
+            <a class="btn btn-sm" href={mapsLink(b)} target="_blank" rel="noopener">Open in Maps</a>
+          </> : <p>{b.destination}, Kerala. The resort's name, address and map are shown here once your booking is confirmed.</p>}
           <p class="muted small mt-sm">Need help on the way or at the property? Call us on <a href={`tel:${helpPhone}`}>{helpPhone}</a>.</p>
         </div>
       </div>

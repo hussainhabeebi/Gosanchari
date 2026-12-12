@@ -6,7 +6,7 @@ import { AboutContent } from '../views/about-content'
 import { DEFAULT_ABOUT } from '../lib/settings'
 import { recommendedIds } from '../lib/recommended'
 import { matchingDestinations, publicDestinations } from '../lib/public-destinations'
-import { QuotationPayment } from '../lib/quotation-payment'
+import { BALANCE_STATEMENT, QuotationPayment } from '../lib/quotation-payment'
 import { gstLabel, quotationInclusions } from '../lib/quotation-pricing'
 // Public pages (1–9) and the public quotation link (14).
 
@@ -986,63 +986,116 @@ publicRoutes.get('/q/:token', async (c) => {
   const expired = q.status === 'expired' || (q.valid_till != null && q.valid_till < todayIST())
   const closed = expired || ['accepted', 'declined'].includes(q.status)
   const names = await roomNames(c.env, options)
-  const photos = await all<{ property_id: number; r2_key: string }>(c.env, `SELECT property_id, r2_key FROM property_photos WHERE media_type = 'image' AND r2_key != '' AND property_id IN (${options.map(() => '?').join(',') || 'NULL'}) ORDER BY (category = 'facade') DESC, sort LIMIT 30`, ...options.map((o) => o.property_id))
+  const photos = await all<{ property_id: number; r2_key: string }>(c.env, `SELECT property_id, r2_key FROM property_photos WHERE media_type = 'image' AND r2_key != '' AND property_id IN (${options.map(() => '?').join(',') || 'NULL'}) ORDER BY (category = 'facade') DESC, sort LIMIT 40`, ...options.map((o) => o.property_id))
+  const settings = await getSettings(c.env)
+  const wa = settings.business.whatsapp.replace(/\D/g, '')
+  const waLink = (text: string) => `https://wa.me/${wa}?text=${encodeURIComponent(text)}`
+  const daysLeft = q.valid_till && !expired ? Math.round((Date.parse(q.valid_till) - Date.parse(todayIST())) / 86400000) : null
+  const state = q.status === 'accepted' ? { cls: 'ok', label: 'Accepted' } : q.status === 'declined' ? { cls: 'off', label: 'Declined' } : expired ? { cls: 'off', label: 'Expired' } : { cls: 'live', label: daysLeft === 0 ? 'Valid today' : daysLeft != null && daysLeft <= 14 ? `Valid ${daysLeft} more day${daysLeft === 1 ? '' : 's'}` : 'Open' }
+  const firstOpt = options[0]
+  const multi = options.length > 1
+  const firstName = (q.guest_name || '').trim().split(/\s+/)[0]
 
-  return page(c, { title: `Your quote ${q.code}`, noindex: true }, (
-    <div class="wrap narrow section">
-      <p class="muted small">Quote {q.code} for {q.guest_name}</p>
-      <h1>Your stay quote</h1>
-      <p>This quotation is an offer, not a confirmed booking.</p>
+  return page(c, { title: `Your quote ${q.code}`, noindex: true, hideJourneyBanner: true }, (
+    <div class="qapp" data-qapp>
+      <header class="qapp-head">
+        <div class="qapp-head-row"><span class="qapp-code">Quote {q.code}</span><span class={`qchip qchip-${state.cls}`}>{state.label}</span></div>
+        <h1>{firstName ? `Hi ${firstName}, here’s your stay` : 'Your stay quote'}</h1>
+        <p class="qapp-sub">Quote {q.code} for {q.guest_name}. This quotation is an offer, not a confirmed booking.</p>
+        {q.valid_till && <p class={`qapp-valid${expired ? ' error' : ''}`}>{expired ? 'This quote has expired' : `Valid till ${fmtDate(q.valid_till)}`}</p>}
+      </header>
+      {q.status === 'accepted' && <div class="flash flash-ok qapp-card">Thank you — you accepted this quote. Our team will confirm your booking and share payment details on WhatsApp.</div>}
       {q.explainer && <AiNote label="In short">{q.explainer}</AiNote>}
-      {q.valid_till && <p class={expired ? 'error' : 'muted'}>{expired ? 'This quote has expired' : `Valid till ${fmtDate(q.valid_till)}`}</p>}
-      {q.status === 'accepted' && <div class="flash flash-ok">Thank you — you accepted this quote. Our team will confirm your booking and share payment details on WhatsApp.</div>}
-      {q.message && <div class="card"><p style="white-space:pre-line">{q.message}</p></div>}
-      {options.map((o, i) => (
-        <div class="card quote-option">
-          <div class="quote-photos">{photos.filter((ph) => ph.property_id === o.property_id).slice(0, 3).map((ph) => <img src={mediaUrl(ph.r2_key, 400)} alt="" loading="lazy" />)}</div>
-          <h2>{options.length > 1 && `Option ${i + 1}: `}{o.property_name}</h2>
-          <p class="muted">{o.destination} · {roomsLabel(o, names)}{extraRoomsOf(o.extra_rooms).length ? ` (${totalRooms(o)} rooms)` : ''} · {o.meal_plan ? MEAL_PLANS[o.meal_plan] ?? o.meal_plan : 'Room only'}</p>
-          <p>{fmtDate(o.check_in)} → {fmtDate(o.check_out)} · {nightsBetween(o.check_in, o.check_out)} nights · {o.adults} adults{o.children ? `, ${o.children} children` : ''}</p>
-          <table class="breakdown">
-            <tr><td>Room charges</td><td>{money(o.subtotal)}</td></tr>
-            {o.discount > 0 && <tr><td>Discount</td><td>− {money(o.discount)}</td></tr>}
-            {o.extra_charges > 0 && <tr><td>{extrasLabel(o)}</td><td>{money(o.extra_charges)}</td></tr>}
-            <tr><td>{gstLabel(q.apply_gst)}</td><td>{money(o.taxes)}</td></tr>
-            <tr class="total"><td>Total</td><td>{money(o.total)}</td></tr>
-          </table>
-          <QuotationPayment total={o.total} advance={o.reported_advance} />
-          <a href={`/stay/${o.slug}`} target="_blank" class="small">View property details →</a>
-          <p class="muted small">The resort's name, contact number and exact location are shared on your booking confirmation voucher once the advance is received.</p>
-          {!closed && (
-            <form method="post" action={`/q/${q.token}/accept`} class="mt-sm">
-              <input type="hidden" name="option" value={o.id} />
-              <button class="btn btn-lg">Accept this option ({money(o.total)})</button>
+      {q.message && <div class="qapp-msg"><span class="qapp-msg-from">From our travel advisor</span><p style="white-space:pre-line">{q.message}</p></div>}
+      {multi && (
+        <div class="qapp-tabs" role="tablist" aria-label="Quote options" data-qtabs hidden>
+          {options.map((o, i) => <button type="button" role="tab" class="qtab" aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`qopt-${o.id}`} data-qtab={o.id}><span>Option {i + 1}</span><strong>{money(o.total)}</strong></button>)}
+        </div>
+      )}
+      {options.map((o, i) => {
+        const pics = photos.filter((ph) => ph.property_id === o.property_id).slice(0, 8)
+        const nights = nightsBetween(o.check_in, o.check_out)
+        return (
+          <article class="qopt" id={`qopt-${o.id}`} role={multi ? 'tabpanel' : undefined} data-qopt={o.id} data-qtotal={money(o.total)} data-qlabel={multi ? `Option ${i + 1}` : 'Total'}>
+            {pics.length > 0 && (
+              <div class="qgallery" data-qgallery>
+                <div class="qgallery-track">{pics.map((ph, n) => <img src={mediaUrl(ph.r2_key, 800)} alt={`${o.property_name} photo ${n + 1}`} width="800" height="533" loading={i === 0 && n === 0 ? 'eager' : 'lazy'} decoding="async" />)}</div>
+                {pics.length > 1 && <span class="qgallery-count" data-qcount>1 / {pics.length}</span>}
+              </div>
+            )}
+            <div class="qopt-body">
+              <h2>{multi && `Option ${i + 1}: `}{o.property_name}</h2>
+              <p class="muted qopt-sub">{o.destination} · {roomsLabel(o, names)}{extraRoomsOf(o.extra_rooms).length ? ` (${totalRooms(o)} rooms)` : ''} · {o.meal_plan ? MEAL_PLANS[o.meal_plan] ?? o.meal_plan : 'Room only'}</p>
+              <ul class="qfacts">
+                <li><span>Check-in</span><strong>{fmtDate(o.check_in)}</strong></li>
+                <li><span>Check-out</span><strong>{fmtDate(o.check_out)}</strong></li>
+                <li><span>Nights</span><strong>{nights}</strong></li>
+                <li><span>Guests</span><strong>{o.adults} adult{o.adults === 1 ? '' : 's'}{o.children ? ` + ${o.children} child${o.children === 1 ? '' : 'ren'}` : ''}</strong></li>
+                <li><span>Rooms</span><strong>{totalRooms(o)}</strong></li>
+                <li><span>Meals</span><strong>{o.meal_plan ? MEAL_PLANS[o.meal_plan] ?? o.meal_plan : 'Room only'}</strong></li>
+              </ul>
+              <div class="qprice">
+                <div class="qprice-head"><span>Total for {nights} night{nights === 1 ? '' : 's'}</span><strong>{money(o.total)}</strong></div>
+                <details class="qprice-more">
+                  <summary>Price breakdown</summary>
+                  <table class="breakdown">
+                    <tr><td>Room charges</td><td>{money(o.subtotal)}</td></tr>
+                    {o.discount > 0 && <tr><td>Discount</td><td>− {money(o.discount)}</td></tr>}
+                    {o.extra_charges > 0 && <tr><td>{extrasLabel(o)}</td><td>{money(o.extra_charges)}</td></tr>}
+                    <tr><td>{gstLabel(q.apply_gst)}</td><td>{money(o.taxes)}</td></tr>
+                    <tr class="total"><td>Total</td><td>{money(o.total)}</td></tr>
+                  </table>
+                </details>
+                <QuotationPayment total={o.total} advance={o.reported_advance} />
+              </div>
+              <a href={`/stay/${o.slug}`} target="_blank" class="qopt-link">View property details →</a>
+              <p class="muted small qopt-note">🔒 The resort's name, contact number and exact location are shared on your booking confirmation voucher once the advance is received.</p>
+              {!closed && (
+                <form method="post" action={`/q/${q.token}/accept`} class="qopt-accept">
+                  <input type="hidden" name="option" value={o.id} />
+                  <button class="btn btn-lg">Accept this option ({money(o.total)})</button>
+                </form>
+              )}
+            </div>
+          </article>
+        )
+      })}
+      <p class="qapp-balance">{BALANCE_STATEMENT}</p>
+      <div class="qapp-list">
+        {q.inclusions && <details class="qacc" open><summary>Included</summary><p style="white-space:pre-line">{quotationInclusions(q.inclusions, q.apply_gst)}</p></details>}
+        {q.exclusions && <details class="qacc"><summary>Not included</summary><p style="white-space:pre-line">{q.exclusions}</p></details>}
+        {q.payment_terms && <details class="qacc"><summary>Payment Terms &amp; Conditions</summary><p style="white-space:pre-line">{q.payment_terms}</p></details>}
+        {!closed && (
+          <details class="qacc">
+            <summary>Ask a question or request changes</summary>
+            <form method="post" action={`/q/${q.token}/feedback`} class="stack">
+              <textarea name="message" rows={3} required maxlength={1000} placeholder="E.g. Can we check in a day later?"></textarea>
+              <button class="btn btn-outline">Send to our team</button>
             </form>
-          )}
-        </div>
-      ))}
-      <p>Balance amount to be paid at the hotel at check-in time.</p>
-      {(q.inclusions || q.exclusions || q.payment_terms) && (
-        <div class="card">
-          {q.inclusions && <><h3>Included</h3><p style="white-space:pre-line">{quotationInclusions(q.inclusions, q.apply_gst)}</p></>}
-          {q.exclusions && <><h3>Not included</h3><p style="white-space:pre-line">{q.exclusions}</p></>}
-          {q.payment_terms && <><h3>Payment Terms &amp; Conditions</h3><p style="white-space:pre-line">{q.payment_terms}</p></>}
-        </div>
-      )}
-      {!closed && (
-        <div class="grid grid-2">
-          <form method="post" action={`/q/${q.token}/feedback`} class="card stack">
-            <h3>Ask a question or request changes</h3>
-            <textarea name="message" rows={3} required maxlength={1000} placeholder="E.g. Can we check in a day later?"></textarea>
-            <button class="btn btn-outline">Send to our team</button>
+          </details>
+        )}
+        {!closed && (
+          <details class="qacc">
+            <summary>Not interested?</summary>
+            <form method="post" action={`/q/${q.token}/decline`} class="stack">
+              <textarea name="message" rows={2} maxlength={500} placeholder="Optional: tell us why"></textarea>
+              <button class="btn btn-outline btn-danger">Decline quote</button>
+            </form>
+          </details>
+        )}
+      </div>
+      <div class="qbar" data-qbar>
+        <a class="qbar-wa" href={waLink(`Hi, I have a question about quote ${q.code}.`)} target="_blank" rel="noopener" aria-label="Chat with us on WhatsApp">💬</a>
+        {!closed && firstOpt ? (
+          <form method="post" action={`/q/${q.token}/accept`} class="qbar-form">
+            <div class="qbar-total"><span data-qbar-label>{multi ? 'Option 1' : 'Total'}</span><strong data-qbar-total>{money(firstOpt.total)}</strong></div>
+            <input type="hidden" name="option" value={firstOpt.id} data-qbar-option />
+            <button class="btn qbar-btn">Accept</button>
           </form>
-          <form method="post" action={`/q/${q.token}/decline`} class="card stack">
-            <h3>Not interested?</h3>
-            <textarea name="message" rows={2} maxlength={500} placeholder="Optional: tell us why"></textarea>
-            <button class="btn btn-outline btn-danger">Decline quote</button>
-          </form>
-        </div>
-      )}
+        ) : (
+          <a class="btn qbar-btn qbar-chat" href={waLink(`Hi, I'd like help with quote ${q.code}.`)} target="_blank" rel="noopener">Chat with our team</a>
+        )}
+      </div>
     </div>
   ))
 })

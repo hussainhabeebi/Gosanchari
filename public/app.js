@@ -1769,3 +1769,46 @@ function gsPublicComparisonRate(value) {
   dialog.addEventListener('click', function (event) { if (event.target === dialog) { var r=dialog.getBoundingClientRect(); if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close(); } });
   form.addEventListener('submit', function () { form.querySelector('[data-archive-submit]').disabled = true; });
 })();
+
+// Guest quote page: option tabs, photo counters and the sticky "Accept" bar follow the chosen option.
+(function () {
+  'use strict'
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return
+  var root = document.querySelector('[data-qapp]')
+  if (!root || typeof root.querySelectorAll !== 'function' || typeof root.querySelector !== 'function') return
+  root.querySelectorAll('[data-qgallery]').forEach(function (g) {
+    var track = g.querySelector('.qgallery-track'), count = g.querySelector('[data-qcount]')
+    if (!track || !count) return
+    var total = track.children.length
+    track.addEventListener('scroll', function () {
+      var n = Math.round(track.scrollLeft / Math.max(1, track.clientWidth)) + 1
+      count.textContent = Math.min(total, Math.max(1, n)) + ' / ' + total
+    }, { passive: true })
+  })
+  var tabs = root.querySelector('[data-qtabs]')
+  var opts = root.querySelectorAll('[data-qopt]')
+  var barOption = root.querySelector('[data-qbar-option]'), barTotal = root.querySelector('[data-qbar-total]'), barLabel = root.querySelector('[data-qbar-label]')
+  function select(id, scroll) {
+    opts.forEach(function (o) {
+      var on = o.getAttribute('data-qopt') === id
+      o.hidden = !on
+      if (on) {
+        if (barOption) barOption.value = id
+        if (barTotal) barTotal.textContent = o.getAttribute('data-qtotal')
+        if (barLabel) barLabel.textContent = o.getAttribute('data-qlabel')
+      }
+    })
+    if (tabs) tabs.querySelectorAll('[data-qtab]').forEach(function (t) { t.setAttribute('aria-selected', t.getAttribute('data-qtab') === id ? 'true' : 'false') })
+    if (scroll && tabs && tabs.getBoundingClientRect().top < 0) tabs.scrollIntoView({ block: 'start' })
+  }
+  if (tabs && opts.length > 1) {
+    tabs.hidden = false
+    root.classList.add('qtabs-on')
+    tabs.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-qtab]')
+      if (t) select(t.getAttribute('data-qtab'), true)
+    })
+    var hash = (location.hash.match(/^#qopt-(\d+)$/) || [])[1]
+    select(hash && root.querySelector('[data-qopt="' + hash + '"]') ? hash : opts[0].getAttribute('data-qopt'), false)
+  }
+})();

@@ -17,6 +17,8 @@ import {
   startPayment, STATUS_LABEL, VALIDITY_DAYS, type Attempt, type LinkStatus, type PaymentLink,
 } from '../lib/payment-links'
 import { clientIp, form, pageNum, redirectMsg } from './helpers'
+import { revealProperties } from '../lib/privacy'
+import { parseJson } from '../lib/util'
 
 export const paymentLinkRoutes = new Hono<AppEnv>()
 
@@ -227,6 +229,25 @@ const linkByToken = (c: Context<AppEnv>) => {
   return /^[A-Za-z0-9_-]{20,64}$/.test(token) ? first<PaymentLink>(c.env, 'SELECT * FROM payment_links WHERE token = ?', token) : Promise.resolve(null)
 }
 
+interface PayStay { property_id: number | null; resort: string; location: string; check_in: string; check_out: string; rooms: string }
+
+/** The stay a payment link is for: from the booking record, or from the confirmation request. */
+async function stayForLink(env: AppEnv['Bindings'], l: PaymentLink): Promise<PayStay | null> {
+  if (l.booking_id) {
+    const b = await first<{ property_id: number; name: string; destination: string; address: string | null; check_in: string; check_out: string; rooms: number; room_name: string | null }>(env,
+      `SELECT b.property_id, p.name, p.destination, p.address, b.check_in, b.check_out, b.rooms_count AS rooms, (SELECT name FROM rooms WHERE id = b.room_id) AS room_name
+       FROM bookings b JOIN properties p ON p.id = b.property_id WHERE b.id = ?`, l.booking_id)
+    if (b) return { property_id: b.property_id, resort: b.name, location: b.address || b.destination, check_in: b.check_in, check_out: b.check_out, rooms: b.room_name ? `${b.rooms} × ${b.room_name}` : '' }
+  }
+  if (l.confirmation_request_id) {
+    const r = await first<{ details: string; property_id: number | null }>(env,
+      'SELECT r.details, o.property_id FROM quotation_confirmation_requests r LEFT JOIN quotation_options o ON o.id = r.option_id WHERE r.id = ?', l.confirmation_request_id)
+    const d = parseJson<{ resort_name?: string; location?: string; check_in?: string; check_out?: string; rooms?: string }>(r?.details, {})
+    if (r && d.resort_name) return { property_id: r.property_id, resort: d.resort_name, location: d.location ?? '', check_in: d.check_in ?? '', check_out: d.check_out ?? '', rooms: d.rooms ?? '' }
+  }
+  return null
+}
+
 paymentLinkRoutes.get('/pay/:token', async (c) => {
   noStore(c)
   const l = await linkByToken(c)
@@ -235,6 +256,10 @@ paymentLinkRoutes.get('/pay/:token', async (c) => {
   const st = effectiveStatus(l)
   const open = await first<Attempt>(c.env, "SELECT * FROM payment_link_attempts WHERE link_id = ? AND state IN ('CREATED','PENDING') ORDER BY id DESC LIMIT 1", l.id)
   const checking = !!open && st !== 'paid' && c.req.query('checking') === '1'
+  // Final checkout: the guest is paying for this stay, so they see the resort's real name (only this resort;
+  // anything else on the page stays masked, see lib/privacy.ts).
+  const stay = await stayForLink(c.env, l)
+  if (stay) revealProperties(c, [stay.property_id])
   return page(c, { title: 'Pay Go Sanchari', noindex: true, hideJourneyBanner: true, head: checking ? <meta http-equiv="refresh" content="6" /> : undefined }, (
     <div class="wrap section paylink-page">
       <section class="card stack paylink-card">
@@ -242,6 +267,14 @@ paymentLinkRoutes.get('/pay/:token', async (c) => {
         {isTest(l) && <div class="flash"><strong>TEST PAYMENT</strong> — PhonePe Test Mode. No real money is charged.</div>}
         <h1>{money(l.amount)}</h1>
         <p>For booking <strong>{l.booking_ref}</strong> · {l.guest_name}</p>
+        {stay && (
+          <div class="paylink-stay">
+            <p class="eyebrow">Your stay</p>
+            <p class="paylink-resort"><strong>{stay.resort}</strong></p>
+            {stay.location && <p class="small">📍 {stay.location}</p>}
+            {stay.check_in && <p class="small">{fmtDate(stay.check_in)} → {fmtDate(stay.check_out)}{stay.rooms ? ` · ${stay.rooms}` : ''}</p>}
+          </div>
+        )}
         {l.note && <p class="muted">{l.note}</p>}
         {st === 'paid' && <div class="flash flash-ok"><strong>Payment received. Thank you!</strong>{l.phonepe_transaction_id ? ` PhonePe transaction ${l.phonepe_transaction_id}.` : ''} Our team has been notified.</div>}
         {checking && <div class="flash">We are confirming your payment with PhonePe. This page refreshes automatically; please don't pay again.</div>}
