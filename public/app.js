@@ -1812,3 +1812,17 @@ function gsPublicComparisonRate(value) {
     select(hash && root.querySelector('[data-qopt="' + hash + '"]') ? hash : opts[0].getAttribute('data-qopt'), false)
   }
 })();
+
+// Property code chips ("GS-014"): click to copy the code.
+(function () {
+  'use strict'
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest && e.target.closest('[data-copy-code]')
+    if (!btn) return
+    e.preventDefault()
+    var code = btn.getAttribute('data-copy-code')
+    function done() { btn.classList.add('copied'); setTimeout(function () { btn.classList.remove('copied') }, 1500) }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, function () {})
+  })
+})();

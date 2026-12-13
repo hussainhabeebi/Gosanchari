@@ -46,7 +46,11 @@ describe('name masker', () => {
     expect(canSeeRealNames({ role: 'admin' })).toBe(true)
     expect(canSeeRealNames({ role: 'manager' })).toBe(false)
     expect(canSeeRealNames(null)).toBe(false)
-    expect(nameMatchSql(false)).toBe('COALESCE(p.public_name, p.name) LIKE ?')
+    // Non-admins search the alias (and the property code), never the real name column on its own.
+    expect(nameMatchSql(false)).toMatch(/^\(COALESCE\(p\.public_name, p\.name\) \|\| .*\) LIKE \?$/)
+    expect(nameMatchSql(false)).not.toMatch(/\(p\.name \|\|/)
+    expect(nameMatchSql(true)).toContain("p.name || ' ' || COALESCE(p.public_name, '')")
+    expect(nameMatchSql(false).match(/\?/g)).toHaveLength(1)
   })
 })
 

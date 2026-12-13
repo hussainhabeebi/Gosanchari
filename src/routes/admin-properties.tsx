@@ -6,7 +6,7 @@ import { Hono, type Context } from 'hono'
 import { PROPERTY_IMAGE_ACCEPT, propertyImageType } from '../lib/property-images'
 import type { AppEnv } from '../env'
 import { page } from '../views/layout'
-import { AiNote, Field, LeafletHead, Pill, Select } from '../views/components'
+import { AiNote, Field, LeafletHead, Pill, PropertyCode, Select } from '../views/components'
 import { permissionsFor, requirePerm } from '../lib/auth'
 import { bustMasker, canSeeRealNames, defaultPublicName, defaultPublicSlug, slugify as aliasSlug } from '../lib/privacy'
 import { all, enqueue, first, insertId, logActivity, placeholders, run } from '../lib/db'
@@ -224,7 +224,7 @@ function propertyForm(
       <a href="/admin/properties" class="small">← Properties</a>
       <div class="row-between">
         <h1>{isNew ? 'Add property' : p.name}</h1>
-        {!isNew && <div class="row wrap-row"><Pill s={p.status ?? 'draft'} /><a class="btn btn-sm btn-outline" href={`/stay/${p.slug}`} target="_blank">Preview</a></div>}
+        {!isNew && <div class="row wrap-row"><PropertyCode id={p.id!} /><Pill s={p.status ?? 'draft'} /><a class="btn btn-sm btn-outline" href={`/stay/${p.slug}`} target="_blank">Preview</a></div>}
       </div>
       <datalist id="room-cat-names">{ROOM_CATEGORY_NAMES.map((n) => <option value={n} />)}</datalist>
       <nav class="section-nav">

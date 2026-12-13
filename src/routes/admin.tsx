@@ -1,5 +1,5 @@
 import { savePrivacy } from './admin-properties'
-import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
+import { canSeeRealNames, defaultPublicName, idFromPropertyCode, nameMatchSql } from '../lib/privacy'
 // Admin pages 31–40: dashboard, properties, rates, offers, all enquiries/quotes/bookings, payments, guests.
 
 import { Hono, type Context } from 'hono'
@@ -7,7 +7,7 @@ import { stayTypeLabel } from '../lib/catalog'
 import type { AppEnv } from '../env'
 import { COVER_PHOTO_SQL } from '../lib/catalog'
 import { page } from '../views/layout'
-import { AiNote, ChartHead, Empty, Field, InstallTip, jsonScript, Pager, Pill, Select, Stat, Table, Tabs } from '../views/components'
+import { AiNote, ChartHead, Empty, Field, InstallTip, jsonScript, Pager, Pill, PropertyCode, Select, Stat, Table, Tabs } from '../views/components'
 import { permissionsFor, requirePerm, requireStaff } from '../lib/auth'
 import { all, enqueue, first, insertId, logActivity, run } from '../lib/db'
 import { cancelBooking, processRefund } from '../lib/bookings'
@@ -115,29 +115,31 @@ adminRoutes.get('/admin/properties', requirePerm('manage_properties'), async (c)
   const q = str(c.req.query('q'), 60)
   const status = c.req.query('status') ?? ''
   const dest = c.req.query('destination') ?? ''
+  const codeId = idFromPropertyCode(q)
   const monthStart = todayIST().slice(0, 7) + '-01'
   const rows = await all<PropertyRow & { photo: string | null; bookings: number }>(
     c.env,
     `SELECT p.*, ${COVER_PHOTO_SQL} AS photo,
        (SELECT COUNT(*) FROM bookings b WHERE b.property_id = p.id AND b.${CONFIRMED} AND b.check_in >= ?) AS bookings
-     FROM properties p WHERE 1=1 ${q ? `AND ${nameMatchSql(canSeeRealNames(c.get('user')))}` : ''} ${status ? 'AND p.status = ?' : ''} ${dest ? 'AND p.destination = ?' : ''} ORDER BY p.destination, p.name`,
-    monthStart, ...(q ? [`%${q}%`] : []), ...(status ? [status] : []), ...(dest ? [dest] : []),
+     FROM properties p WHERE 1=1 ${q ? `AND (${nameMatchSql(canSeeRealNames(c.get('user')))}${codeId ? ' OR p.id = ?' : ''})` : ''} ${status ? 'AND p.status = ?' : ''} ${dest ? 'AND p.destination = ?' : ''} ORDER BY ${codeId ? 'p.id = ? DESC, ' : ''}p.destination, p.name`,
+    monthStart, ...(q ? [`%${q}%`] : []), ...(codeId ? [codeId] : []), ...(status ? [status] : []), ...(dest ? [dest] : []), ...(codeId ? [codeId] : []),
   )
   const dests = await destinations(c.env)
   return page(c, { title: 'Properties', area: 'admin', active: 'properties' }, (
     <div class="stack-lg">
       <div class="row-between"><h1>Properties</h1><a class="btn btn-go" href="/admin/properties/new">+ Add New Property</a></div>
       <form method="get" class="row filters-inline wrap-row">
-        <input name="q" value={q} placeholder="Search name" />
+        <input name="q" value={q} placeholder="Search name, alias or code (GS-014)" aria-label="Search by name, alias or property code" />
         <Select name="status" value={status} options={[['', 'Any status'], ['live', 'Live'], ['hidden', 'Disabled'], ['draft', 'Draft']]} />
         <Select name="destination" value={dest} options={[['', 'Any destination'], ...dests.map((d) => [d, d] as [string, string])]} />
         <button class="btn btn-sm">Filter</button>
       </form>
-      <Table head={['', 'Name', 'Location', 'Type', 'Status', 'Rating', 'Bookings this month', 'Actions']}>
+      <Table head={['', 'Property', 'Location', 'Type', 'Status', 'Rating', 'Bookings this month', 'Actions']}>
         {rows.map((p) => (
           <tr>
             <td><img class="thumb" src={mediaUrl(p.photo, 120)} alt="" /></td>
-            <td><a href={`/admin/properties/${p.id}/setup/1`}><strong>{p.name}</strong></a>{p.featured ? <span class="pill pill-accepted">featured</span> : null}</td>
+            <td><a href={`/admin/properties/${p.id}/setup/1`}><strong>{p.name}</strong></a>{p.featured ? <span class="pill pill-accepted">featured</span> : null}
+              <div class="prop-ident"><PropertyCode id={p.id} /><span class="muted small" title="Name guests and staff see">shown as {p.public_name?.trim() || defaultPublicName(p)}</span></div></td>
             <td>{p.destination}</td><td>{stayTypeLabel(p)}</td><td><Pill s={p.status === 'hidden' ? 'disabled' : p.status} /></td>
             <td>★ {p.rating_avg.toFixed(1)} ({p.rating_count})</td><td>{p.bookings}</td>
             <td class="nowrap">
