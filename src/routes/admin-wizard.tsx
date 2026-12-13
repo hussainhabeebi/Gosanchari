@@ -1,4 +1,4 @@
-import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
+import { canSeeRealNames, defaultPublicName, idFromPropertyCode, nameMatchSql, propertyCode } from '../lib/privacy'
 import { savePrivacy } from './admin-properties'
 // Admin → Add Property: a 7-step wizard for the data-entry team, kept to exactly what the team fills in:
 //  1 Property Details · 2 Room Categories · 3 Room Rates · 4 Additional Charges & Kids Policies ·
@@ -12,7 +12,7 @@ import type { Child, FC } from 'hono/jsx'
 import { raw } from 'hono/html'
 import type { AppEnv } from '../env'
 import { page } from '../views/layout'
-import { iconFor } from '../views/components'
+import { iconFor, PropertyCode } from '../views/components'
 import { permissionsFor, requirePerm } from '../lib/auth'
 import { all, enqueue, first, insertId, logActivity, placeholders, run } from '../lib/db'
 import { addons as readAddons, contact as readContact, legacyType, STAY_TYPES, THEMES, videoEmbedUrl, type ActivityItem, type Addon, type Contact } from '../lib/catalog'
@@ -142,8 +142,8 @@ const Shell: FC<{ p: PropertyRow | null; step: number; done: boolean[]; icon: Ch
   <div class="wiz">
     <div class="wiz-top">
       <div class="wiz-title">
-        <h1>▸ {p ? 'Edit Property' : 'Add Property'}</h1>
-        <nav class="crumbs small"><a href="/admin">Home</a> › <a href="/admin/properties">Properties</a> › <strong>{p ? p.name : 'Add New Property'}</strong></nav>
+        <h1>▸ {p ? 'Edit Property' : 'Add Property'}{p && <> <PropertyCode id={p.id} /></>}</h1>
+        <nav class="crumbs small"><a href="/admin">Home</a> › <a href="/admin/properties">Properties</a> › <strong>{p ? p.name : 'Add New Property'}</strong>{p && <span class="muted"> · shown as {p.public_name?.trim() || defaultPublicName(p)}</span>}</nav>
       </div>
       <a class="btn btn-outline btn-sm" href="/admin/properties">← Back to Properties</a>
     </div>
@@ -1198,8 +1198,11 @@ wizardRoutes.get('/admin/search', async (c) => {
   const q = str(c.req.query('q'), 80)
   const like = `%${q}%`
   const perms = await permissionsFor(c.env, u.role)
+  // A property code ("GS-014", "gs14") opens that property straight away.
+  const codeId = idFromPropertyCode(q)
+  if (codeId && perms.manage_properties && await first(c.env, 'SELECT 1 FROM properties WHERE id = ?', codeId)) return c.redirect(`/admin/properties/${codeId}/setup/1`, 303)
   const [props, bookings, guests, enquiries] = q ? await Promise.all([
-    all<{ id: number; name: string; destination: string; status: string }>(c.env, `SELECT id, name, destination, status FROM properties WHERE ${nameMatchSql(canSeeRealNames(u), '')} OR destination LIKE ? ORDER BY name LIMIT 10`, like, like),
+    all<{ id: number; name: string; destination: string; status: string }>(c.env, `SELECT id, name, destination, status FROM properties WHERE ${nameMatchSql(canSeeRealNames(u), '')} OR destination LIKE ?${codeId ? ' OR id = ?' : ''} ORDER BY name LIMIT 10`, like, like, ...(codeId ? [codeId] : [])),
     perms.manage_bookings ? all<{ id: number; code: string; guest_name: string; check_in: string }>(c.env, 'SELECT id, code, guest_name, check_in FROM bookings WHERE code LIKE ? OR guest_name LIKE ? OR guest_phone LIKE ? ORDER BY id DESC LIMIT 10', like, like, like) : Promise.resolve([]),
     perms.manage_enquiries ? all<{ id: number; name: string; phone: string | null }>(c.env, "SELECT id, name, phone FROM users WHERE role = 'guest' AND (name LIKE ? OR phone LIKE ? OR email LIKE ?) ORDER BY id DESC LIMIT 10", like, like, like) : Promise.resolve([]),
     perms.manage_enquiries ? all<{ id: number; code: string; guest_name: string; destination: string | null }>(c.env, 'SELECT id, code, guest_name, destination FROM enquiries WHERE code LIKE ? OR guest_name LIKE ? OR phone LIKE ? ORDER BY id DESC LIMIT 10', like, like, like) : Promise.resolve([]),
@@ -1209,7 +1212,7 @@ wizardRoutes.get('/admin/search', async (c) => {
     <div class="stack-lg">
       <h1>Search results for “{q}”</h1>
       {!props.length && !bookings.length && !guests.length && !enquiries.length && <p class="muted">Nothing found.</p>}
-      <Group title="Properties" n={props.length}>{props.map((p) => <li><a href={`/admin/properties/${p.id}/setup/1`}>{p.name}</a> <span class="muted small">{p.destination} · {p.status}</span></li>)}</Group>
+      <Group title="Properties" n={props.length}>{props.map((p) => <li><a href={`/admin/properties/${p.id}/setup/1`}>{p.name}</a> <span class="muted small">{propertyCode(p.id)} · {p.destination} · {p.status}</span></li>)}</Group>
       <Group title="Bookings" n={bookings.length}>{bookings.map((b) => <li><a href={`/staff/bookings/${b.id}`}>{b.code}</a> <span class="muted small">{b.guest_name} · {b.check_in}</span></li>)}</Group>
       <Group title="Enquiries" n={enquiries.length}>{enquiries.map((e) => <li><a href={`/staff/enquiries/${e.id}`}>{e.code}</a> <span class="muted small">{e.guest_name}{e.destination ? ` · ${e.destination}` : ''}</span></li>)}</Group>
       <Group title="Customers" n={guests.length}>{guests.map((g) => <li><a href={`/staff/guests/${g.id}`}>{g.name || 'Guest'}</a> <span class="muted small">{g.phone ?? ''}</span></li>)}</Group>

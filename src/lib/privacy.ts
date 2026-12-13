@@ -54,20 +54,38 @@ export function slugify(s: string): string {
 /** Default alias for a property: "<Destination> <Type> GS-<id>", e.g. "Munnar Resort GS-014". */
 export function defaultPublicName(p: Pick<PrivacyRow, 'id' | 'destination' | 'type' | 'stay_type'>): string {
   const t = (p.stay_type || p.type || 'stay').trim()
-  return `${p.destination.trim()} ${t.charAt(0).toUpperCase()}${t.slice(1)} GS-${String(p.id).padStart(3, '0')}`
+  return `${p.destination.trim()} ${t.charAt(0).toUpperCase()}${t.slice(1)} ${propertyCode(p.id)}`
 }
 
 export function defaultPublicSlug(p: Pick<PrivacyRow, 'id' | 'destination' | 'type' | 'stay_type'>): string {
   return `${slugify(p.destination)}-${slugify(p.stay_type || p.type || 'stay')}-gs${p.id}`
 }
 
-/** SQL to match a typed name. Admins match the real name or the alias; everyone else only the alias, so
- *  searching for a real name can't reveal which alias it hides behind. Takes one LIKE parameter. */
+/** Short property code shown to admins and in default aliases, e.g. "GS-014". Derived from the id, so it never changes. */
+export function propertyCode(id: number): string {
+  return `GS-${String(id).padStart(3, '0')}`
+}
+
+/** "GS-014", "gs14", "GS 0014", "gs-14" → 14. Anything else → null. */
+export function idFromPropertyCode(q: string | null | undefined): number | null {
+  const m = /^\s*gs[-\s]?0*(\d{1,7})\s*$/i.exec(q ?? '')
+  const id = m ? Number(m[1]) : 0
+  return id > 0 ? id : null
+}
+
+/** SQL text holding the property code in both spellings ("GS-014" and "GS014"), so a LIKE search finds either. */
+function codeSql(a: string): string {
+  return `' GS-' || printf('%03d', ${a}id) || ' GS' || printf('%03d', ${a}id)`
+}
+
+/** WHERE fragment (one LIKE ? placeholder) for searching properties by name: admins match the real name, the
+ *  alias or the property code; everyone else matches the alias (or the name when no alias is set) or the code, so
+ *  searching for a real name can't reveal which alias it hides behind. */
 export function nameMatchSql(realNames: boolean, alias = 'p'): string {
   const a = alias ? `${alias}.` : ''
   return realNames
-    ? `(${a}name || ' ' || COALESCE(${a}public_name, '')) LIKE ?`
-    : `COALESCE(${a}public_name, ${a}name) LIKE ?`
+    ? `(${a}name || ' ' || COALESCE(${a}public_name, '') || ${codeSql(a)}) LIKE ?`
+    : `(COALESCE(${a}public_name, ${a}name) || ${codeSql(a)}) LIKE ?`
 }
 
 /** Rough location for guests: about 1 km (2 decimals), so the map shows the area, not the gate. */

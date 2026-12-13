@@ -238,7 +238,7 @@ const AppSide: FC<{ active?: string; perms: Permissions | null; settings: Settin
 const AppTop: FC<{ user: SessionUser; perms: Permissions | null; bell: number }> = ({ user, perms, bell }) => (
   <header class="app-top">
     <form class="app-search" method="get" action="/admin/search" role="search">
-      {ico('quote')}<input name="q" placeholder="Search properties, bookings, or customers..." aria-label="Search" />
+      {ico('quote')}<input name="q" placeholder="Search properties, codes (GS-014), bookings, or customers..." aria-label="Search" />
     </form>
     <div class="app-top-right">
       {perms?.manage_enquiries && <a href="/staff/enquiries?status=new" class="bell" aria-label={`${bell} new enquiries`}>{raw('<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>')}{bell > 0 && <span class="bell-dot">{bell > 99 ? '99+' : bell}</span>}</a>}

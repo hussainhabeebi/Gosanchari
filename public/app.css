@@ -1401,3 +1401,11 @@ body:has(.qapp) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .qprice-more summary::-webkit-details-marker { display: none; }
 .qprice-more summary::before { content: '▸'; transition: transform .2s; }
 .qprice-more[open] summary::before { transform: rotate(90deg); }
+
+/* Property code chip (admin): "GS-014", click to copy */
+.prop-code { display: inline-flex; align-items: center; gap: 4px; font: 600 .78rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; color: var(--green); background: var(--green-soft); border: 1px solid #cfe3de; border-radius: 6px; padding: 4px 7px; cursor: pointer; vertical-align: middle; white-space: nowrap; }
+.prop-code:hover { background: #d7ebe6; }
+.prop-code::after { content: '⧉'; font-size: .8em; opacity: .6; }
+.prop-code.copied::after { content: '✓'; opacity: 1; }
+h1 .prop-code { font-size: .9rem; margin-left: 4px; }
+.prop-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }

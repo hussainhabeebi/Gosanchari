@@ -5,6 +5,7 @@ import { FACILITIES } from '../lib/search'
 import type { PropertyCard as Card } from '../lib/types'
 import { money, parseJson } from '../lib/util'
 import { mediaUrl } from '../lib/integrations'
+import { propertyCode } from '../lib/privacy'
 
 export const FACILITY_ICONS: Record<string, string> = {
   pool: '🏊', wifi: '📶', parking: '🅿️', ac: '❄️', kitchen: '🍳', breakfast: '🥐', garden: '🌿', view: '🏞', campfire: '🔥',
@@ -34,6 +35,12 @@ export const Stars: FC<{ value: number; count?: number }> = ({ value, count }) =
   ) : (
     <span class="muted small">New</span>
   )
+
+/** Property code chip ("GS-014") with one-tap copy, so admins can quote and find a property quickly. */
+export const PropertyCode: FC<{ id: number }> = ({ id }) => {
+  const code = propertyCode(id)
+  return <button type="button" class="prop-code" data-copy-code={code} title={`Property code ${code} — click to copy`} aria-label={`Property code ${code}, copy`}>{code}</button>
+}
 
 export const Pill: FC<{ s: string }> = ({ s }) => <span class={`pill pill-${s.replace(/[^a-z_]/gi, '')}`}>{s.replace(/_/g, ' ')}</span>
 
