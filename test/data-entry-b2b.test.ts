@@ -167,8 +167,8 @@ describe('B2B rates page', () => {
     const f = fixture()
     const entry = await f.staffUser('accounts', 'entry@example.test')
     const list = await (await f.req('/admin/b2b-rates', { cookie: entry.cookie })).text()
-    // Only admins see real resort names; Data Entry sees the public alias (lib/privacy.ts).
-    expect(list).not.toContain('Green Valley Resort')
+    // Data Entry sees the real resort name and its code, like admins (lib/privacy.ts).
+    expect(list).toContain('Green Valley Resort')
     expect(list).toMatch(/GS-\d{3}/)
     expect(list).toContain('href="/admin/b2b-rates"') // menu entry
     const page = await (await f.req(`/admin/b2b-rates/${f.pid}`, { cookie: entry.cookie })).text()

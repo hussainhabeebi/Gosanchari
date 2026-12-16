@@ -28,7 +28,7 @@ import { priceStay } from '../lib/bookings'
 import type { NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, ReviewRow, RoomRow } from '../lib/types'
 import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
 import { clientIp, form, redirectMsg } from './helpers'
-import { canSeeRealNames, idFromDefaultSlug, roundCoord, stripJpegMetadata } from '../lib/privacy'
+import { canSeeRealNames, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
 
@@ -171,9 +171,11 @@ publicRoutes.get('/api/public/suggest', async (c) => {
   let stays: { name: string; destination: string; slug: string }[] = []
   if (q.length >= 2) {
     const words = q.split(' ').slice(0, 5)
-    // Public name and destination only: matching the real name or address would reveal which alias hides it.
-    const where = words.map(() => "(COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\')").join(' AND ')
-    const binds = words.flatMap(w => { const like = `%${w.replace(/[\\%_]/g, m => '\\' + m)}%`; return [like, like] })
+    // Public name, code and destination only: matching the real name or address would reveal which alias hides
+    // it. Admins and Data Entry also match the real name.
+    const real = canSeeRealNames(c.get('user'))
+    const where = words.map(w => `(COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\'${idFromPropertyCode(w) ? ' OR p.id = ?' : ''}${real ? " OR p.name LIKE ? ESCAPE '\\'" : ''})`).join(' AND ')
+    const binds = words.flatMap(w => { const like = `%${w.replace(/[\\%_]/g, m => '\\' + m)}%`; const id = idFromPropertyCode(w); return [like, like, ...(id ? [id] : []), ...(real ? [like] : [])] })
     stays = await all<{ name: string; destination: string; slug: string }>(c.env, `SELECT p.name, p.destination, p.slug FROM properties p WHERE p.status = 'live' AND ${where} ORDER BY (COALESCE(p.public_name, '') LIKE ? ESCAPE '\\') DESC, p.featured DESC, p.rating_avg DESC, p.name LIMIT 6`, ...binds, `${q.replace(/[\\%_]/g, m => '\\' + m)}%`)
   }
   c.header('Cache-Control', 'public, max-age=60')
@@ -203,7 +205,7 @@ publicRoutes.get('/search', async (c) => {
   // Anything else typed in the hero box (a resort name, a place, an address) searches by keyword.
   else if (f.destination && !matches.length) { f.kw = f.destination; f.destination = undefined }
   const aliases = matches.flatMap(d => d.aliases)
-  const [results, saved] = await Promise.all([searchProperties(c.env, f, 60, false, aliases), savedIds(c)])
+  const [results, saved] = await Promise.all([searchProperties(c.env, f, 60, false, aliases, exactLocation), savedIds(c)])
   const dests = catalog.map(d => d.label)
   if (f.destination && !dests.includes(f.destination)) dests.unshift(f.destination)
   const fewer = results.length < 3 ? await closeMatches(c.env, f, results.map((r) => r.id), 4) : []
@@ -978,6 +980,8 @@ publicRoutes.get('/q/:token', async (c) => {
   const data = await loadQuote(c.env, c.req.param('token'))
   if (!data || data.q.status === 'draft' || data.q.status === 'pending_approval') return page(c, { title: 'Quote not found', noindex: true }, <div class="wrap section"><Empty><h2>This quote link is not valid.</h2></Empty></div>, 404)
   const { q, options } = data
+  // The guest's quotation: resort codes/aliases for every viewer, admins included (lib/privacy.ts).
+  maskNames(c)
   const user = c.get('user')
   const viewerIsStaff = user && user.role !== 'guest'
   if (!viewerIsStaff) {

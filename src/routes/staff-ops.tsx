@@ -1,4 +1,4 @@
-import { canSeeRealNames } from '../lib/privacy'
+import { canSeeRealNames, maskForGuests, maskNames, revealProperties } from '../lib/privacy'
 import { reviewEligibleSql, isReviewCheckoutPast } from '../lib/booking-reviews'
 import { QuotationArchiveDialog } from '../lib/quotation-archive'
 import { REVIEW_STATUS_SQL, QuotationStatus, quotationReviewHistory, ReviewHistory } from '../lib/quotation-review'
@@ -758,7 +758,10 @@ opsRoutes.post('/staff/quotes/:id/draft-message', requirePerm('manage_quotes'), 
   await saveQuote(c, q)
   const opts = await all<QuoteOptionRow & { property_name: string }>(c.env, 'SELECT o.*, p.name AS property_name FROM quotation_options o JOIN properties p ON p.id = o.property_id WHERE quotation_id = ?', q.id)
   const lang = q.enquiry_id ? (await first<{ language: 'en' | 'ml' }>(c.env, 'SELECT language FROM enquiries WHERE id = ?', q.enquiry_id))?.language ?? 'en' : 'en'
-  const msg = await quoteMessageDraft(c.env, q, opts.map((o) => `${o.property_name}, ${fmtDate(o.check_in)}–${fmtDate(o.check_out)}, ${gstLabel(q.apply_gst)}: ${money(o.taxes)}`), lang)
+  // The draft goes to the guest: the resort's code/alias, never its real name.
+  const lines = await Promise.all(opts.map((o) => maskForGuests(c.env, `${o.property_name}, ${fmtDate(o.check_in)}–${fmtDate(o.check_out)}, ${gstLabel(q.apply_gst)}: ${money(o.taxes)}`)))
+  const draft = await quoteMessageDraft(c.env, q, lines, lang)
+  const msg = draft ? await maskForGuests(c.env, draft) : draft
   if (!msg) return redirectMsg(c, `/staff/quotes/${q.id}`, { err: 'AI drafting is off or unavailable.' })
   await run(c.env, 'UPDATE quotations SET message = ? WHERE id = ?', msg, q.id)
   return redirectMsg(c, `/staff/quotes/${q.id}`, { ok: 'Message drafted — please review before sending.' })
@@ -921,6 +924,8 @@ opsRoutes.post('/staff/quotes/:id/convert', requirePerm('manage_quotes', 'manage
 opsRoutes.get('/staff/quotes/:id/preview', requirePerm('manage_quotes'), async (c) => {
   const q = await loadQuoteFor(c, int(c.req.param('id')))
   if (!q) return c.notFound()
+  // What the guest sees: resort codes/aliases even for admins and Data Entry (lib/privacy.ts).
+  maskNames(c)
   const opts = await all<QuoteOptionRow & { property_name: string; room_name: string; destination: string }>(c.env, 'SELECT o.*, p.name AS property_name, p.destination, r.name AS room_name FROM quotation_options o JOIN properties p ON p.id = o.property_id JOIN rooms r ON r.id = o.room_id WHERE quotation_id = ? ORDER BY o.id', q.id)
   const names = await roomNames(c.env, opts)
   return page(c, { title: `Preview ${q.code}`, noindex: true }, (
@@ -950,6 +955,10 @@ opsRoutes.get('/staff/quotes/:id/print', requirePerm('manage_quotes'), async (c)
   const confirmed = await approvedConfirmationForQuote(c.env, q.id)
   const opts = confirmed ? allOpts.filter((o) => o.id === confirmed.option_id).slice(0, 1) : allOpts
   if (confirmed && !opts.length && allOpts.length) opts.push(allOpts.find((o) => o.id === q.accepted_option_id) ?? allOpts[0])
+  // A quotation is sent to the guest, so it carries the resort code/alias, even when an admin or Data Entry prints
+  // it. Once the booking is confirmed (admin-approved) the confirmation shows the confirmed resort's real name.
+  maskNames(c)
+  if (confirmed) revealProperties(c, opts.map((o) => o.property_id))
   const names = await roomNames(c.env, opts)
   const esc = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!)
   const amenities = (value: string) => {

@@ -28,9 +28,9 @@ export interface PrivacyRow {
   hide_terms?: string | null
 }
 
-/** Only admins see real property names. */
+/** Admins and Data Entry staff (role 'accounts') see real property names alongside the code. */
 export function canSeeRealNames(user: Pick<SessionUser, 'role'> | null | undefined): boolean {
-  return user?.role === 'admin'
+  return user?.role === 'admin' || user?.role === 'accounts'
 }
 
 export function publicName(p: Pick<PrivacyRow, 'name' | 'public_name'>): string {
@@ -213,7 +213,7 @@ const MASKED_TYPES = /^(text\/(html|plain|calendar|csv)|application\/(json|xml)|
  *  A route can call c.set('revealNames', true) to send its response unmasked (approved vouchers). */
 export const applyNameMask: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next()
-  if (canSeeRealNames(c.get('user')) || c.get('revealNames')) {
+  if (c.get('revealNames') || (canSeeRealNames(c.get('user')) && !c.get('maskNames'))) {
     // Unmasked pages must never be kept by a shared cache and served to someone else.
     const cc = c.res?.headers.get('cache-control')
     if (cc && /\bpublic\b/i.test(cc) && c.res.status !== 101) {
@@ -253,6 +253,12 @@ export const applyNameMask: MiddlewareHandler<AppEnv> = async (c, next) => {
 export function revealProperties(c: Context<AppEnv>, ids: (number | null | undefined)[]): void {
   const list = ids.filter((id): id is number => typeof id === 'number' && id > 0)
   if (list.length) c.set('revealPropertyIds', [...(c.get('revealPropertyIds') ?? []), ...list])
+}
+
+/** Customer-facing documents (quotations): show aliases/codes even to admins and Data Entry, so a printed or
+ *  shared quotation never carries a real resort name. revealProperties still applies (confirmed bookings). */
+export function maskNames(c: Context<AppEnv>): void {
+  c.set('maskNames', true)
 }
 
 /** For routes that reveal the real name (approved vouchers). */

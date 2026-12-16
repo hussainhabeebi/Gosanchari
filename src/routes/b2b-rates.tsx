@@ -9,7 +9,7 @@ import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
 import { Hono, type Context } from 'hono'
 import type { AppEnv } from '../env'
 import { page } from '../views/layout'
-import { Empty, Field, Table } from '../views/components'
+import { Empty, Field, PropertyCode, Table } from '../views/components'
 import { permissionsFor, requirePerm } from '../lib/auth'
 import type { Permissions } from '../lib/permissions'
 import { all, first, logActivity } from '../lib/db'
@@ -122,7 +122,7 @@ b2bRateRoutes.get('/admin/b2b-rates', requirePerm('view_b2b_rates'), async (c) =
       <Table head={['Property', 'Destination', 'Status', 'B2B contract', 'Rooms with a B2B rate', '']}>
         {rows.map((p) => (
           <tr>
-            <td><a href={`/admin/b2b-rates/${p.id}`}>{p.name}</a></td>
+            <td><a href={`/admin/b2b-rates/${p.id}`}>{p.name}</a> <PropertyCode id={p.id} /></td>
             <td>{p.destination}</td>
             <td>{p.status}</td>
             <td class="small">{p.b2b_valid_from || p.b2b_valid_to ? `${p.b2b_valid_from ? fmtDate(p.b2b_valid_from) : '…'} – ${p.b2b_valid_to ? fmtDate(p.b2b_valid_to) : '…'}` : '—'}</td>

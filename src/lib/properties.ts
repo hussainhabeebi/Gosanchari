@@ -2,6 +2,7 @@ import { COVER_PHOTO_SQL, dining as readDining, POLICY_FIELDS, policies as readP
 // Property search (database), semantic ranking (Vectorize), similar properties, knowledge-base docs.
 
 import type { Env } from '../env'
+import { idFromPropertyCode } from './privacy'
 import { aiEmbed, aiEnabled, aiJson } from './ai'
 import { all, first, loadPricing, placeholders, roomAvailability, run } from './db'
 import { calculatePrice, seasonAppliesOn, staffRateForStay, roomsNeeded, type SeasonRate } from './pricing'
@@ -96,13 +97,18 @@ export async function searchProperties(env: Env, f: SearchFilters, limit = 60, s
   // the real name or address: a match would tell them which alias hides a resort they know (lib/privacy.ts).
   for (const word of (f.kw ?? '').split(' ').filter(Boolean).slice(0, 5)) {
     const like = `%${word.replace(/[\\%_]/g, (m) => '\\' + m)}%`
-    // Admins (realNames) also find a property by its real name or address.
+    // Everyone finds a property by its code ("GS-014", "gs14"); admins and Data Entry (realNames) also by its
+    // real name or address.
+    // Only a word shaped like a code matches it, so "Room 1" never matches every GS-0x1 property.
+    const codeId = idFromPropertyCode(word)
+    const code = codeId ? ' OR p.id = ?' : ''
+    const codeBinds = codeId ? [codeId] : []
     if (realNames) {
-      where.push("(p.name LIKE ? ESCAPE '\\' OR COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\' OR COALESCE(p.address, '') LIKE ? ESCAPE '\\')")
-      binds.push(like, like, like, like)
+      where.push(`(p.name LIKE ? ESCAPE '\\' OR COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\' OR COALESCE(p.address, '') LIKE ? ESCAPE '\\'${code})`)
+      binds.push(like, like, like, like, ...codeBinds)
     } else {
-      where.push("(COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\')")
-      binds.push(like, like)
+      where.push(`(COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\'${code})`)
+      binds.push(like, like, ...codeBinds)
     }
   }
   if (f.types?.length) { where.push(`COALESCE(p.stay_type, p.type) IN (${placeholders(f.types.length)})`); binds.push(...f.types) }
