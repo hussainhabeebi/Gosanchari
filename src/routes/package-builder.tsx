@@ -24,7 +24,7 @@ export const packageBuilderRoutes = new Hono<AppEnv>()
 
 interface StayRow { id: number; destination: string; type: string; rating_avg: number; rating_count: number; facilities: string; meal_plans: string; nearby: string; featured: number; price: number | null; photo: string | null }
 export interface PlanStay { id: number; code: string; type: string; rating: number; reviews: number; price: number; photo: string; facilities: string[]; pool: boolean; unique: boolean; meals: string[] }
-export interface PlanDestination { name: string; image: string; blurb: string; coords: [number, number] | null; spots: Spot[]; stays: PlanStay[] }
+export interface PlanDestination { name: string; image: string; /** Backup photos, '|'-separated, used if the main image fails to load. */ fallback: string; blurb: string; coords: [number, number] | null; spots: Spot[]; stays: PlanStay[] }
 
 const UNIQUE_TYPES = new Set(['treehouse', 'glamping', 'houseboat', 'heritage', 'farmstay'])
 const MAX_STAYS = 14
@@ -46,7 +46,7 @@ export async function planDestinations(env: AppEnv['Bindings'], transform = fals
   const add = (name: string, image: string | null, blurb: string | null) => {
     const k = townKey(name)
     if (!k || byTown.has(k)) return
-    byTown.set(k, { name: name.split(',')[0].trim(), image: image && !image.includes('placeholder') ? mediaUrl(image, 600, transform) : '', blurb: blurb ?? '', coords: coordsFor(name), spots: spotsFor(name), stays: [] })
+    byTown.set(k, { name: name.split(',')[0].trim(), image: image && !image.includes('placeholder') ? mediaUrl(image, 600, transform) : '', fallback: '', blurb: blurb ?? '', coords: coordsFor(name), spots: spotsFor(name), stays: [] })
   }
   for (const m of masters) add(m.name, m.image, m.blurb)
   const nearbySpots = new Map<string, Spot[]>()
@@ -77,19 +77,23 @@ export async function planDestinations(env: AppEnv['Bindings'], transform = fals
     for (const s of extra) if (!d.spots.some((x) => x.name.toLowerCase() === s.name.toLowerCase())) d.spots.push(s)
   }
   const list = [...byTown.values()]
-  for (const d of list) if (!d.image) d.image = '/demo/hills.svg'
+  for (const d of list) {
+    if (!d.image) d.image = '/demo/hills.svg'
+    const backups = d.stays.map((x) => x.photo).filter((u) => u !== d.image && !u.includes('placeholder'))
+    d.fallback = [...new Set(backups)].slice(0, 3).concat(d.image === '/demo/hills.svg' ? [] : ['/demo/hills.svg']).join('|')
+  }
   // Destinations with the most live stays first (the sort is stable, so ties keep the admin order).
   return list.filter((d) => d.stays.length || d.spots.length).sort((a, b) => b.stays.length - a.stays.length)
 }
 
 /** Home page strip: the busiest destinations, each with a real photo (its own image or a stay's cover photo). */
-export async function homePlanDestinations(env: AppEnv['Bindings'], transform = false, limit = 10): Promise<{ name: string; image: string; stays: number }[]> {
-  const key = `cache:home-plan:v1:${transform ? 1 : 0}`
-  const cached = await env.KV.get<{ name: string; image: string; stays: number }[]>(key, 'json').catch(() => null)
+export async function homePlanDestinations(env: AppEnv['Bindings'], transform = false, limit = 10): Promise<{ name: string; image: string; fallback: string; stays: number }[]> {
+  const key = `cache:home-plan:v2:${transform ? 1 : 0}`
+  const cached = await env.KV.get<{ name: string; image: string; fallback: string; stays: number }[]>(key, 'json').catch(() => null)
   if (cached) return cached
   const list = (await planDestinations(env, transform))
     .filter((d) => d.stays.length > 0)
-    .map((d) => ({ name: d.name, image: d.image.includes('placeholder') ? (d.stays.find((x) => !x.photo.includes('placeholder'))?.photo ?? d.image) : d.image, stays: d.stays.length }))
+    .map((d) => ({ name: d.name, image: d.image.includes('placeholder') ? (d.stays.find((x) => !x.photo.includes('placeholder'))?.photo ?? d.image) : d.image, fallback: d.fallback, stays: d.stays.length }))
     .slice(0, limit)
   await env.KV.put(key, JSON.stringify(list), { expirationTtl: 300 }).catch(() => {})
   return list

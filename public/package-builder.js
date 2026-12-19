@@ -182,7 +182,7 @@
     var cards = D.dests.map(function (d) {
       var on = S.dests.indexOf(d.name) >= 0, order = S.dests.indexOf(d.name) + 1
       return '<button type="button" role="listitem" class="pb-dest' + (on ? ' is-on' : '') + '" data-dest="' + esc(d.name) + '" aria-pressed="' + on + '">' +
-        '<img src="' + esc(d.image) + '" alt="" loading="lazy"><span class="pb-tick">' + (on ? order : '') + '</span>' +
+        '<img src="' + esc(d.image) + '" data-fallback="' + esc(d.fallback) + '" alt="" loading="lazy"><span class="pb-tick">' + (on ? order : '') + '</span>' +
         '<span class="pb-dest-name"><strong>' + esc(d.name) + '</strong><small>' + (d.stays.length ? plural(d.stays.length, 'stay') : 'Sightseeing') + '</small></span></button>'
     }).join('')
     var n = totalNights() || S._pendingNights || 3
@@ -228,7 +228,7 @@
     var cards = list.map(function (s) {
       var on = sel === s.id
       return '<button type="button" role="listitem" class="pb-card pb-stay' + (on ? ' is-on' : '') + '" data-stay="' + s.id + '" aria-pressed="' + on + '">' +
-        '<span class="pb-card-img"><img src="' + esc(s.photo) + '" alt="" loading="lazy">' + (on ? '<span class="pb-check">✓</span>' : '') + (s.rating ? '<span class="pb-rating">★ ' + s.rating + '</span>' : '') + '</span>' +
+        '<span class="pb-card-img"><img src="' + esc(s.photo) + '" data-fallback="/placeholder.svg" alt="" loading="lazy">' + (on ? '<span class="pb-check">✓</span>' : '') + (s.rating ? '<span class="pb-rating">★ ' + s.rating + '</span>' : '') + '</span>' +
         '<span class="pb-card-body"><strong>' + esc(s.code) + '</strong><small>' + esc(s.type) + (s.facilities.length ? ' · ' + esc(s.facilities.slice(0, 2).join(' · ')) : '') + '</small>' +
         '<small>' + (S.meal ? esc(S.meal + ' plan – ' + MEALS[S.meal]) : '') + '</small>' +
         '<span class="pb-price">' + (s.price ? money(s.price) + ' <small>/ night</small>' : '<small>Price on request</small>') + '</span>' +
@@ -372,7 +372,7 @@
         '<span class="pb-stop pb-stop-' + s.pin + '"><span class="pb-pin" aria-hidden="true"></span><strong>' + esc(s.name) + '</strong><small>' + esc(s.sub) + '</small></span>'
     }).join('')
     var dayCards = it.map(function (x) {
-      return '<article class="pb-day"><img src="' + esc(dest(x.dest).image) + '" alt="" loading="lazy"><div><h4>Day ' + x.n + ' · ' + esc(x.title) + '</h4><ul>' + x.items.map(function (t) { return '<li>' + esc(t) + '</li>' }).join('') + '</ul></div></article>'
+      return '<article class="pb-day"><img src="' + esc(dest(x.dest).image) + '" data-fallback="' + esc(dest(x.dest).fallback) + '" alt="" loading="lazy"><div><h4>Day ' + x.n + ' · ' + esc(x.title) + '</h4><ul>' + x.items.map(function (t) { return '<li>' + esc(t) + '</li>' }).join('') + '</ul></div></article>'
     }).join('')
     var optBtns = opts.map(function (o) { return '<button type="button" class="pb-opt" data-opt="' + o.key + '"><span aria-hidden="true">' + o.icon + '</span><span><b>' + esc(o.label) + '</b><small>' + esc(o.meta) + '</small></span></button>' }).join('')
     var stayLines = S.dests.filter(function (d) { return stayFor(d) }).map(function (d) { return d + ' (' + S.nights[d] + 'N · ' + stayFor(d).code + ')' }).join(' + ')
@@ -444,7 +444,7 @@
     var img = S.step === 2 && stayFor(S.dests[S.destIdx]) ? stayFor(S.dests[S.destIdx]).photo : S.dests.length ? dest(S.dests[Math.min(S.dests.length - 1, S.step === 2 ? S.destIdx : 0)]).image : (D.dests[0] || {}).image
     var label = S.step >= 3 && cab ? 'Stay + Cab so far' : est.stay ? 'Stay so far' : 'Updating as you select…'
     var html = '<h2 class="pb-snap-title"><span aria-hidden="true">📍</span> Your Trip Snapshot</h2><dl class="pb-snap-list">' + rows.join('') + '</dl>' +
-      (img ? '<div class="pb-snap-img"><img src="' + esc(img) + '" alt="" loading="lazy"></div>' : '') +
+      (img ? '<div class="pb-snap-img"><img src="' + esc(img) + '" data-fallback="/demo/hills.svg" alt="" loading="lazy"></div>' : '') +
       '<div class="pb-est"><div><span>Indicative Estimate</span><strong>' + (est.total ? money(est.total) : '—') + '</strong><small>' + (S.step >= 4 ? 'Sightseeing tickets payable at spots.' : 'Updates as you choose.') + '</small></div><em>' + label + '</em></div>'
     if (asSheet) return html
     snap.innerHTML = html

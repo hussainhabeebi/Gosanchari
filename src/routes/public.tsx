@@ -122,7 +122,7 @@ publicRoutes.get('/', async (c) => {
             <p>Pick destinations, stays, a cab and sightseeing — see your trip and an instant estimate in minutes.</p>
             <div class="home-plan-dests" role="group" aria-label="Choose destinations">
               {planDests.map((d) => (
-                <label class="home-plan-dest"><input type="checkbox" name="d" value={d.name} /><img src={d.image} alt="" loading="lazy" width="132" height="168" /><span class="home-plan-name"><strong>{d.name}</strong><small>{d.stays} {d.stays === 1 ? 'stay' : 'stays'}</small></span></label>
+                <label class="home-plan-dest"><input type="checkbox" name="d" value={d.name} /><img src={d.image} data-fallback={d.fallback} alt="" loading="lazy" width="132" height="168" /><span class="home-plan-name"><strong>{d.name}</strong><small>{d.stays} {d.stays === 1 ? 'stay' : 'stays'}</small></span></label>
               ))}
             </div>
             <div class="home-plan-row">
