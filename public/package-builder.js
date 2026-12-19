@@ -183,7 +183,7 @@
       var on = S.dests.indexOf(d.name) >= 0, order = S.dests.indexOf(d.name) + 1
       return '<button type="button" role="listitem" class="pb-dest' + (on ? ' is-on' : '') + '" data-dest="' + esc(d.name) + '" aria-pressed="' + on + '">' +
         '<img src="' + esc(d.image) + '" alt="" loading="lazy"><span class="pb-tick">' + (on ? order : '') + '</span>' +
-        '<strong>' + esc(d.name) + '</strong><small>' + (d.stays.length ? plural(d.stays.length, 'stay') : 'Sightseeing') + '</small></button>'
+        '<span class="pb-dest-name"><strong>' + esc(d.name) + '</strong><small>' + (d.stays.length ? plural(d.stays.length, 'stay') : 'Sightseeing') + '</small></span></button>'
     }).join('')
     var n = totalNights() || S._pendingNights || 3
     var opts = function (sel) { return D.pickups.map(function (p) { return '<option' + (p.name === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>' }).join('') }

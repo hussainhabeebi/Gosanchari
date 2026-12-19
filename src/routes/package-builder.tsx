@@ -46,7 +46,7 @@ export async function planDestinations(env: AppEnv['Bindings'], transform = fals
   const add = (name: string, image: string | null, blurb: string | null) => {
     const k = townKey(name)
     if (!k || byTown.has(k)) return
-    byTown.set(k, { name: name.split(',')[0].trim(), image: image ? mediaUrl(image, 600, transform) : '', blurb: blurb ?? '', coords: coordsFor(name), spots: spotsFor(name), stays: [] })
+    byTown.set(k, { name: name.split(',')[0].trim(), image: image && !image.includes('placeholder') ? mediaUrl(image, 600, transform) : '', blurb: blurb ?? '', coords: coordsFor(name), spots: spotsFor(name), stays: [] })
   }
   for (const m of masters) add(m.name, m.image, m.blurb)
   const nearbySpots = new Map<string, Spot[]>()
@@ -78,8 +78,21 @@ export async function planDestinations(env: AppEnv['Bindings'], transform = fals
   }
   const list = [...byTown.values()]
   for (const d of list) if (!d.image) d.image = '/demo/hills.svg'
-  // Destinations with stays first, keeping the admin order otherwise.
-  return list.filter((d) => d.stays.length || d.spots.length).sort((a, b) => Number(!a.stays.length) - Number(!b.stays.length))
+  // Destinations with the most live stays first (the sort is stable, so ties keep the admin order).
+  return list.filter((d) => d.stays.length || d.spots.length).sort((a, b) => b.stays.length - a.stays.length)
+}
+
+/** Home page strip: the busiest destinations, each with a real photo (its own image or a stay's cover photo). */
+export async function homePlanDestinations(env: AppEnv['Bindings'], transform = false, limit = 10): Promise<{ name: string; image: string; stays: number }[]> {
+  const key = `cache:home-plan:v1:${transform ? 1 : 0}`
+  const cached = await env.KV.get<{ name: string; image: string; stays: number }[]>(key, 'json').catch(() => null)
+  if (cached) return cached
+  const list = (await planDestinations(env, transform))
+    .filter((d) => d.stays.length > 0)
+    .map((d) => ({ name: d.name, image: d.image.includes('placeholder') ? (d.stays.find((x) => !x.photo.includes('placeholder'))?.photo ?? d.image) : d.image, stays: d.stays.length }))
+    .slice(0, limit)
+  await env.KV.put(key, JSON.stringify(list), { expirationTtl: 300 }).catch(() => {})
+  return list
 }
 
 packageBuilderRoutes.get('/plan', async (c) => {
