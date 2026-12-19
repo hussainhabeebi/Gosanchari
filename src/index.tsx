@@ -9,6 +9,7 @@ import type { AppEnv, Env, JobMessage } from './env'
 import { sessionMiddleware } from './lib/auth'
 import { page } from './views/layout'
 import { publicRoutes } from './routes/public'
+import { packageBuilderRoutes } from './routes/package-builder'
 import { bookingDocRoutes } from './routes/booking-docs'
 import { authRoutes } from './routes/auth'
 import { guestRoutes } from './routes/guest'
@@ -107,6 +108,7 @@ app.route('/', contactRoutes)
 app.route('/', confirmationRoutes)
 app.route('/', voucherRoutes)
 app.route('/', admin2Routes)
+app.route('/', packageBuilderRoutes)
 app.route('/', publicRoutes)
 
 app.notFound((c) =>

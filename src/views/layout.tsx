@@ -31,7 +31,7 @@ export interface PageOpts {
   /** Mood hero at the top of the page (public / guest pages). */
   hero?: Omit<HeroProps, 'photo' | 'children'> & { slot?: Child }
   /** Which top-menu item to underline. */
-  nav?: 'home' | 'stays' | 'offers' | 'about' | 'contact' | 'ai-search' | 'ai-insights'
+  nav?: 'home' | 'stays' | 'plan' | 'offers' | 'about' | 'contact' | 'ai-search' | 'ai-insights'
 }
 
 interface LayoutProps extends PageOpts {
@@ -52,6 +52,7 @@ interface JourneyTheme { mood: string; label: string; description: string; nativ
 /** A shared visual story, selected by route so all pages receive a consistent theme. */
 export function journeyTheme(path: string, area: Area = 'public'): JourneyTheme {
   if (path === '/') return { mood: 'adventure', label: 'Your journey begins', description: 'Explore · Stay · Unwind', nativeHero: true }
+  if (path === '/plan') return { mood: 'adventure', label: 'Your dream trip starts here', description: 'Build your own Kerala package', nativeHero: true }
   if (path === '/search') return { mood: 'curiosity', label: 'Follow your curiosity', description: 'Find a place that feels like you', nativeHero: true }
   if (path.startsWith('/stay/')) return { mood: 'unwind', label: 'Pause. Breathe. Stay.', description: 'A little comfort along your journey' }
   if (path === '/offers') return { mood: 'anticipation', label: 'Something to look forward to', description: 'Make your next escape a little more memorable' }
@@ -239,6 +240,7 @@ export function publicNav(path: string): PageOpts['nav'] {
   if (path === '/') return 'home'
   if (/^\/(search|destinations)(\/|$)/.test(path)) return 'stays'
   if (/^\/(offers|packages)(\/|$)/.test(path)) return 'offers'
+  if (/^\/plan(\/|$)/.test(path)) return 'plan'
   if (/^\/about(\/|$)/.test(path)) return 'about'
   if (/^\/contact(\/|$)/.test(path)) return 'contact'
   if (/^\/ai-search(\/|$)/.test(path)) return 'ai-search'
@@ -260,6 +262,7 @@ const TopBar: FC<{ user: SessionUser | null; settings: Settings; nav?: PageOpts[
         <a href="/#ai-search" data-public-nav="ai-search" aria-current={nav === 'ai-search' ? 'page' : undefined}>AI Search</a>
         <a href="/#ai-insights" data-public-nav="ai-insights" aria-current={nav === 'ai-insights' ? 'page' : undefined}>AI Insights</a>
         <details class="nav-dropdown destinations-dropdown"><summary data-public-nav="stays" aria-current={nav === 'stays' ? 'page' : undefined}>Destinations</summary><div class="nav-panel">{['Munnar', 'Vagamon', 'Ooty', 'Kodaikanal', 'Wayanad'].map((d) => <a href={`/search?destination=${encodeURIComponent(d)}`}>{d}</a>)}<a href="/search">See More →</a></div></details>
+        <a href="/plan" data-public-nav="plan" aria-current={nav === 'plan' ? 'page' : undefined}>Package Builder</a>
         <a href="/offers" data-public-nav="offers" aria-current={nav === 'offers' ? 'page' : undefined}>Packages</a>
         <a href="/about" data-public-nav="about" aria-current={nav === 'about' ? 'page' : undefined}>About Us</a>
         <details class="nav-dropdown"><summary data-public-nav="contact" aria-current={nav === 'contact' ? 'page' : undefined}>Contact</summary><div class="nav-panel contact-panel"><a href={`tel:${settings.business.phone}`}>{settings.business.phone}</a><a href={`mailto:${settings.business.email}`}>{settings.business.email}</a></div></details>

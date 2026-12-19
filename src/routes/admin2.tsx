@@ -11,6 +11,7 @@ import { DEFAULT_PERMISSIONS, PERMISSION_LABELS, ROLE_LABELS, STAFF_ROLES, type 
 import { AI_FEATURES, DEFAULT_SETTINGS, getContent, getSettings, saveContent, saveSetting, type AiFeature, type Settings } from '../lib/settings'
 import { mediaUrl } from '../lib/integrations'
 import type { TaxSlab } from '../lib/pricing'
+import { cabLines, parseCabLines } from '../lib/package-builder'
 import type { ReviewRow } from '../lib/types'
 import { addDays, fmtDate, fmtDateTime, int, isDate, money, normalizePhone, parseJson, randomToken, slugify, str, toCsv, todayIST } from '../lib/util'
 import { form, pageNum, redirectMsg } from './helpers'
@@ -590,6 +591,15 @@ admin2Routes.get('/admin/settings', requirePerm('manage_settings'), async (c) =>
         <label class="check"><input type="checkbox" name="images_transform" value="1" checked={s.images_transform} /> Cloudflare Images resizing is enabled on this zone (serve resized photos)</label>
       </section>
 
+      <section class="card stack" id="package-builder">
+        <h2>Package builder</h2>
+        <p class="muted small">The public <a href="/plan" target="_blank">Package Builder</a> shows these cab rates as an indicative estimate. Staff still send the final quote.</p>
+        <label class="check"><input type="checkbox" name="pb_enabled" value="1" checked={s.package_builder.enabled} /> Show the Package Builder on the website</label>
+        <Field label="Cabs (one per line: Name | models | seats | bags | features | ₹ per day | ₹ per km | ₹ driver bata per day)">
+          <textarea name="pb_cabs" rows={5}>{cabLines(s.package_builder.cabs)}</textarea>
+        </Field>
+      </section>
+
       <section class="card stack">
         <h2>WhatsApp</h2>
         <p>Status: {c.env.WHATSAPP_TOKEN ? <span class="ok">Connected (number id {c.env.WHATSAPP_PHONE_NUMBER_ID})</span> : <span class="error">Not connected — messages are logged only</span>}. Webhook: <code>{c.env.SITE_URL}/webhooks/whatsapp</code></p>
@@ -679,6 +689,8 @@ admin2Routes.post('/admin/settings', requirePerm('manage_settings'), async (c) =
   await saveSetting(c.env, 'email', { from: str(f.email_from, 120), reply_to: str(f.email_reply_to, 120) })
   await saveSetting(c.env, 'notifications', notifications)
   await saveSetting(c.env, 'images_transform', f.images_transform === '1')
+  const pbCabs = parseCabLines(f.pb_cabs ?? '')
+  await saveSetting(c.env, 'package_builder', { enabled: f.pb_enabled === '1', cabs: pbCabs.length ? pbCabs : s.package_builder.cabs })
   await saveSetting(c.env, 'ai', {
     features, assistant_welcome: str(f.ai_welcome, 500), assistant_tone: str(f.ai_tone, 100),
     handoff_topics: (f.ai_handoff ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
