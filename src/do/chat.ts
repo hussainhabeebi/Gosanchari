@@ -7,6 +7,7 @@ import { helpChat } from '../lib/assist'
 import type { ChatMessage } from '../lib/ai'
 import { first, insertId, notifyStaff, run, findOrCreateGuest } from '../lib/db'
 import { getSettings } from '../lib/settings'
+import { maskForGuests } from '../lib/privacy'
 import { normalizePhone, nowIso, refCode } from '../lib/util'
 
 interface Line {
@@ -64,7 +65,8 @@ export class ChatRoom extends DurableObject<Env> {
     }
     if (url.pathname === '/staff-message' && request.method === 'POST') {
       const { text, name } = (await request.json()) as { text: string; name: string }
-      const line: Line = { from: 'staff', text, name, at: nowIso() }
+      // Chat is seen by guests: real resort names become the public alias (lib/privacy.ts).
+      const line: Line = { from: 'staff', text: await maskForGuests(this.env, text), name, at: nowIso() }
       s.history.push(line)
       s.mode = 'human'
       await this.save(s)
@@ -107,7 +109,7 @@ export class ChatRoom extends DurableObject<Env> {
         .filter((l) => l.from === 'guest' || l.from === 'ai')
         .map((l) => ({ role: l.from === 'guest' ? 'user' : 'assistant', content: l.text }))
       const reply = await helpChat(this.env, history, text, s.lang)
-      const ai: Line = { from: 'ai', text: reply.answer, at: nowIso() }
+      const ai: Line = { from: 'ai', text: await maskForGuests(this.env, reply.answer), at: nowIso() }
       s.history.push(ai)
       await this.save(s)
       this.broadcast({ type: 'line', line: ai, mode: s.mode })

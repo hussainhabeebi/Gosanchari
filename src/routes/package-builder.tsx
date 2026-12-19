@@ -18,6 +18,7 @@ import { coordsFor, estimatePackage, PICKUP_POINTS, roomsFor, routeKm, spotsFor,
 import type { NearbyPlace } from '../lib/types'
 import { addDays, fmtDate, int, isDate, money, normalizePhone, parseJson, str, todayIST } from '../lib/util'
 import { clientIp } from './helpers'
+import { propertyCode } from '../lib/privacy'
 
 export const packageBuilderRoutes = new Hono<AppEnv>()
 
@@ -29,7 +30,7 @@ const UNIQUE_TYPES = new Set(['treehouse', 'glamping', 'houseboat', 'heritage', 
 const MAX_STAYS = 14
 
 /** Short public code for a stay, e.g. GS-007. The name is shared by staff in the quote. */
-export const stayCode = (id: number) => `GS-${String(id).padStart(3, '0')}`
+export const stayCode = propertyCode
 
 const townKey = (s: string) => s.toLowerCase().split(',')[0].trim()
 

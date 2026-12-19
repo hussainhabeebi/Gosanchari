@@ -156,6 +156,30 @@ export async function recordPayment(env: Env, bookingId: number, amount: number,
   return { ok: true }
 }
 
+/**
+ * A PhonePe payment confirmed by the Order Status API, added to a booking record exactly once: the payments row
+ * (unique per PhonePe order), the booking's amount paid and the receipt's "applied" flag change in one transaction.
+ * Returns the payments row id. A pending booking becomes confirmed, as with a recorded offline payment.
+ */
+export async function applyOnlinePayment(env: Env, bookingId: number, amount: number, merchantOrderId: string, transactionId: string | null): Promise<number | null> {
+  const b = await first<BookingRow>(env, 'SELECT * FROM bookings WHERE id = ?', bookingId)
+  if (!b) return null
+  const now = nowIso()
+  const results = await env.DB.batch([
+    env.DB.prepare("INSERT INTO payments (booking_id, amount, status, gateway, gateway_order_id, gateway_payment_id) SELECT ?, ?, 'paid', 'phonepe', ?, ? WHERE NOT EXISTS (SELECT 1 FROM payments WHERE gateway_order_id = ?)")
+      .bind(b.id, Math.round(amount), merchantOrderId, transactionId, merchantOrderId),
+    env.DB.prepare(`UPDATE bookings SET amount_paid = amount_paid + ?, payment_status = CASE WHEN amount_paid + ? >= total THEN 'paid' ELSE 'partial' END,
+       status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END, hold_expires_at = NULL, updated_at = ?
+       WHERE id = ? AND EXISTS (SELECT 1 FROM payment_link_receipts WHERE merchant_order_id = ? AND booking_applied = 0)`)
+      .bind(Math.round(amount), Math.round(amount), now, b.id, merchantOrderId),
+    env.DB.prepare('UPDATE payment_link_receipts SET booking_applied = 1 WHERE merchant_order_id = ?').bind(merchantOrderId),
+  ])
+  const applied = (results[1]?.meta?.changes ?? 0) > 0
+  if (applied && b.status === 'pending') await onConfirmed(env, b.id)
+  if (applied) await logActivity(env, null, 'payment.online_recorded', 'booking', b.id, { amount, merchantOrderId, transactionId })
+  return (await first<{ id: number }>(env, 'SELECT id FROM payments WHERE gateway_order_id = ?', merchantOrderId))?.id ?? null
+}
+
 async function onConfirmed(env: Env, bookingId: number) {
   const b = await first<BookingRow & { property_name: string; is_partner: number; commission_pct: number }>(
     env,

@@ -1,3 +1,4 @@
+import { canSeeRealNames, nameMatchSql } from '../lib/privacy'
 // Staff → Rooms & photos: every room category with its photos and prices, and one-tap sharing of a room's
 // photo page with a guest (WhatsApp, the phone's share sheet, or a copied link).
 
@@ -40,7 +41,7 @@ staffRoomRoutes.get('/staff/rooms', async (c) => {
     `SELECT p.id, p.name, p.destination, p.type, p.stay_type, p.status,
        (SELECT COUNT(*) FROM rooms r WHERE r.property_id = p.id AND r.active = 1) AS rooms,
        (SELECT COUNT(*) FROM property_photos ph WHERE ph.property_id = p.id AND ph.room_id IS NOT NULL) AS photos
-     FROM properties p WHERE p.status = 'live' ${q ? 'AND (p.name LIKE ? OR p.destination LIKE ?)' : ''} ORDER BY p.name LIMIT 200`,
+     FROM properties p WHERE p.status = 'live' ${q ? `AND (${nameMatchSql(canSeeRealNames(c.get('user')))} OR p.destination LIKE ?)` : ''} ORDER BY p.name LIMIT 200`,
     ...(q ? [like, like] : []),
   )
   const keep = guest ? `?enquiry=${guest.id}` : ''
