@@ -96,9 +96,9 @@ describe('public technical SEO',()=>{
 
   it('emits actual TravelAgency JSON-LD using public settings, without fabricated hours, ratings or contacts',async()=>{
     const f=fixture();try {
-      f.db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('business',JSON.stringify({...DEFAULT_SETTINGS.business,phone:'+91 8714082100',email:'hello@gosanchari.com',address:'Kochi, Kerala, India'}))
+      f.db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('business',JSON.stringify({...DEFAULT_SETTINGS.business,phone:'+91 8714082100',email:'hello@gosanchari.com',address:'Kattappana, Idukki, Kerala, India'}))
       const schema=schemas(await(await f.app.request('http://localhost/',{},f.env)).text())[0]
-      expect(schema).toMatchObject({'@type':'TravelAgency',name:'Go Sanchari',telephone:'+91 8714082100',address:'Kochi, Kerala, India',logo:'http://localhost/brand/logo-wide.webp'})
+      expect(schema).toMatchObject({'@type':'TravelAgency',name:'Go Sanchari',telephone:'+91 8714082100',address:'Kattappana, Idukki, Kerala, India',logo:'http://localhost/brand/logo-wide.webp'})
       expect(schema).not.toHaveProperty('openingHours');expect(schema).not.toHaveProperty('aggregateRating')
       expect(schema).not.toHaveProperty('geo');expect(schema).not.toHaveProperty('priceRange')
       expect(travelAgencySchema('https://gosanchari.com',DEFAULT_SETTINGS.business)).not.toHaveProperty('telephone')

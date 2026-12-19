@@ -109,7 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
     phone: '+91 90000 00000',
     whatsapp: '+919000000000',
     email: 'hello@gosanchari.com',
-    address: 'Kochi, Kerala, India',
+    address: 'Kattappana, Idukki, Kerala, India',
     gstin: '',
     legal_name: 'Go Sanchari',
     invoice_prefix: 'GSINV',
