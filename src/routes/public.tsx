@@ -29,6 +29,7 @@ import type { NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, 
 import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, str, todayIST } from '../lib/util'
 import { clientIp, form, redirectMsg } from './helpers'
 import { createEnquiry } from '../lib/enquiries'
+import { homePlanDestinations } from './package-builder'
 import { canSeeRealNames, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
@@ -62,9 +63,7 @@ publicRoutes.get('/', async (c) => {
     ),
     savedIds(c),
   ])
-  const planDests = settings.package_builder.enabled
-    ? await all<{ name: string; image: string | null }>(c.env, 'SELECT name, image FROM destinations WHERE popular = 1 ORDER BY sort, name LIMIT 10')
-    : []
+  const planDests = settings.package_builder.enabled ? await homePlanDestinations(c.env, settings.images_transform) : []
   const recommended = await cardsByIds(c.env, recommendedIds(content.recommended_property_ids))
   const reviewIds = content.featured_review_ids
   const reviews = reviewIds.length
@@ -123,13 +122,13 @@ publicRoutes.get('/', async (c) => {
             <p>Pick destinations, stays, a cab and sightseeing — see your trip and an instant estimate in minutes.</p>
             <div class="home-plan-dests" role="group" aria-label="Choose destinations">
               {planDests.map((d) => (
-                <label class="home-plan-dest"><input type="checkbox" name="d" value={d.name} /><img src={mediaUrl(d.image, 300, settings.images_transform)} alt="" loading="lazy" width="118" height="74" /><span>{d.name}</span></label>
+                <label class="home-plan-dest"><input type="checkbox" name="d" value={d.name} /><img src={d.image} data-fallback={d.fallback} alt="" loading="lazy" width="132" height="168" /><span class="home-plan-name"><strong>{d.name}</strong><small>{d.stays} {d.stays === 1 ? 'stay' : 'stays'}</small></span></label>
               ))}
             </div>
             <div class="home-plan-row">
-              <label>Check-in<input type="date" name="in" min={today} /></label>
-              <label>Check-out<input type="date" name="out" min={today} /></label>
-              <label>Adults<input type="number" name="adults" min="1" max="40" value="2" inputmode="numeric" /></label>
+              <label class="home-plan-field"><span>Check-in</span><input type="date" name="in" min={today} /></label>
+              <label class="home-plan-field"><span>Check-out</span><input type="date" name="out" min={today} /></label>
+              <label class="home-plan-field"><span>Adults</span><select name="adults">{Array.from({ length: 20 }, (_, i) => <option value={i + 1} selected={i === 1}>{i + 1} {i ? 'Adults' : 'Adult'}</option>)}</select></label>
               <button class="btn find-stay home-plan-go">Start Building My Trip →</button>
             </div>
           </form>

@@ -77,6 +77,22 @@ describe('/plan', () => {
     } finally { f.db.close() }
   })
 
+  it('home strip uses a stay photo when a destination has no image, busiest destinations first', async () => {
+    const f = fixture()
+    try {
+      f.db.exec("UPDATE destinations SET image = NULL; UPDATE properties SET thumbnail_photo_id = NULL; DELETE FROM property_photos")
+      const id = Number(f.db.prepare("SELECT id FROM properties WHERE status = 'live' AND destination LIKE 'Munnar%' LIMIT 1").get().id)
+      f.db.prepare("INSERT INTO property_photos(property_id, r2_key, category) VALUES (?, ?, 'facade')").run(id, 'props/munnar-cover.jpg')
+      f.db.prepare("UPDATE properties SET thumbnail_photo_id = last_insert_rowid() WHERE id = ?").run(id)
+      const home = await (await f.app.request('http://localhost/', {}, f.env)).text()
+      const strip = home.slice(home.indexOf('home-plan-dests'), home.indexOf('home-plan-row'))
+      expect(strip).toContain('/media/props/munnar-cover.jpg')
+      expect(strip).not.toContain('placeholder.svg')
+      const names = [...strip.matchAll(/name="d" value="([^"]+)"/g)].map((m) => m[1])
+      expect(names[0]).toBe('Munnar')
+    } finally { f.db.close() }
+  })
+
   it('creates an enquiry priced from the database, not from the browser', async () => {
     const f = fixture()
     try {

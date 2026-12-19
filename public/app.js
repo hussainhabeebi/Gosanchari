@@ -1826,3 +1826,17 @@ function gsPublicComparisonRate(value) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, function () {})
   })
 })();
+
+// Images with backups: <img data-fallback="url1|url2"> tries the next URL when one fails to load.
+(function () {
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function' || typeof document.querySelectorAll !== 'function') return
+  function next(img) {
+    var list = (img.getAttribute('data-fallback') || '').split('|').filter(Boolean)
+    if (!list.length) return
+    img.setAttribute('data-fallback', list.slice(1).join('|'))
+    img.src = list[0]
+  }
+  document.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.hasAttribute('data-fallback')) next(t) }, true)
+  // Images that failed before this script ran.
+  document.querySelectorAll('img[data-fallback]').forEach(function (img) { if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) next(img) })
+})();
