@@ -4,6 +4,7 @@ import type { Env } from '../env'
 import { DEFAULT_TAX_SLABS, type TaxSlab } from './pricing'
 import type { Permissions, Role } from './permissions'
 import { parseJson } from './util'
+import { DEFAULT_PACKAGE_BUILDER, type PackageBuilderSettings } from './package-builder'
 
 export const AI_FEATURES = {
   smart_search: 'Smart search (sentence → filters)',
@@ -33,6 +34,7 @@ export const AI_FEATURES = {
   staff_assistant: 'Staff AI assistant (find properties and exact prices for a client)',
   photo_tags: 'Photo tag suggestions',
   seo_suggest: 'SEO title & description suggestions',
+  package_ai: 'Package builder "Ask AI" trip tips',
 } as const
 export type AiFeature = keyof typeof AI_FEATURES
 
@@ -100,6 +102,7 @@ export interface Settings {
   }
   role_permissions: Partial<Record<Role, Partial<Permissions>>>
   images_transform: boolean
+  package_builder: PackageBuilderSettings
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -171,6 +174,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   role_permissions: {},
   images_transform: false,
+  package_builder: DEFAULT_PACKAGE_BUILDER,
 }
 
 const CACHE_KEY = 'cache:settings:v1'

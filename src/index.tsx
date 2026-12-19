@@ -11,6 +11,7 @@ import { sessionMiddleware } from './lib/auth'
 import { applyNameMask } from './lib/privacy'
 import { page } from './views/layout'
 import { publicRoutes } from './routes/public'
+import { packageBuilderRoutes } from './routes/package-builder'
 import { bookingDocRoutes } from './routes/booking-docs'
 import { authRoutes } from './routes/auth'
 import { guestRoutes } from './routes/guest'
@@ -146,6 +147,7 @@ app.route('/', admin2Routes)
 app.route('/', integrationRoutes)
 app.route('/', b2bRoutes)
 app.route('/', adminB2bRoutes)
+app.route('/', packageBuilderRoutes)
 app.route('/', publicRoutes)
 
 app.notFound((c) =>

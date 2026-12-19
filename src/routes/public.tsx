@@ -16,7 +16,7 @@ import { extrasLabel, COVER_ORDER, COVER_PHOTO_SQL, dining as readDining, PHOTO_
 import type { AppEnv } from '../env'
 import { page } from '../views/layout'
 import { AiNote, AmenityList, CapacityFacts, Empty, Field, jsonScript, LeafletHead, PlanNote, PropertyCard, Select, Stars, Turnstile } from '../views/components'
-import { all, enqueue, findOrCreateGuest, first, insertId, loadPricingMany, logActivity, notifyStaff, run } from '../lib/db'
+import { all, first, loadPricingMany, logActivity, notifyStaff, run } from '../lib/db'
 import { displayRate, type DisplayRate } from '../lib/room-display-rates'
 import { cardsByIds, closeMatches, destinations, featuredCards, searchProperties, similarProperties, smartSearch } from '../lib/properties'
 import { FACILITIES, filtersFromQuery, filtersToParams, MEAL_PLANS, PROPERTY_TYPES, type SearchFilters } from '../lib/search'
@@ -26,8 +26,9 @@ import { mediaUrl, verifyTurnstile } from '../lib/integrations'
 import { rateLimit } from '../lib/auth'
 import { priceStay } from '../lib/bookings'
 import type { NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, ReviewRow, RoomRow } from '../lib/types'
-import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, refCode, str, todayIST } from '../lib/util'
+import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, str, todayIST } from '../lib/util'
 import { clientIp, form, redirectMsg } from './helpers'
+import { createEnquiry } from '../lib/enquiries'
 import { canSeeRealNames, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
@@ -61,6 +62,9 @@ publicRoutes.get('/', async (c) => {
     ),
     savedIds(c),
   ])
+  const planDests = settings.package_builder.enabled
+    ? await all<{ name: string; image: string | null }>(c.env, 'SELECT name, image FROM destinations WHERE popular = 1 ORDER BY sort, name LIMIT 10')
+    : []
   const recommended = await cardsByIds(c.env, recommendedIds(content.recommended_property_ids))
   const reviewIds = content.featured_review_ids
   const reviews = reviewIds.length
@@ -112,6 +116,25 @@ publicRoutes.get('/', async (c) => {
           {recommended.length > 1 && <button type="button" class="carousel-arrow" data-carousel="1" aria-label="Next recommended properties" aria-controls="recommended-track">→</button>}
         </div>
       </section>}
+      {planDests.length > 0 && (
+        <section class="wrap home-plan" aria-labelledby="home-plan-title">
+          <form class="home-plan-card" method="get" action="/plan">
+            <h2 id="home-plan-title">Build your own <em>Kerala package</em></h2>
+            <p>Pick destinations, stays, a cab and sightseeing — see your trip and an instant estimate in minutes.</p>
+            <div class="home-plan-dests" role="group" aria-label="Choose destinations">
+              {planDests.map((d) => (
+                <label class="home-plan-dest"><input type="checkbox" name="d" value={d.name} /><img src={mediaUrl(d.image, 300, settings.images_transform)} alt="" loading="lazy" width="118" height="74" /><span>{d.name}</span></label>
+              ))}
+            </div>
+            <div class="home-plan-row">
+              <label>Check-in<input type="date" name="in" min={today} /></label>
+              <label>Check-out<input type="date" name="out" min={today} /></label>
+              <label>Adults<input type="number" name="adults" min="1" max="40" value="2" inputmode="numeric" /></label>
+              <button class="btn find-stay home-plan-go">Start Building My Trip →</button>
+            </div>
+          </form>
+        </section>
+      )}
       <div class="wrap home-ai-insights">
           <div class="hero-ai-priority" id="ai-search">
             <div class="hero-ai-heading"><span class="ai-badge">AI</span><strong>AI Search</strong><span>Describe your perfect escape</span></div>
@@ -803,38 +826,21 @@ publicRoutes.post('/enquiry', async (c) => {
   if (!name || !phone) return redirectMsg(c, back, { err: 'Please enter your name and a valid phone number.' })
   const user = c.get('user')
   const email = str(f.email, 120) || null
-  const userId = user && user.role === 'guest' ? user.id : await findOrCreateGuest(c.env, phone, name, email)
   const propertyId = int(f.property_id) || null
   let destination = str(f.destination, 60) || null
   if (propertyId && !destination) destination = (await first<{ destination: string }>(c.env, 'SELECT destination FROM properties WHERE id = ?', propertyId))?.destination ?? null
   const checkIn = isDate(f.check_in) ? f.check_in : null
   const checkOut = isDate(f.check_out) && checkIn && f.check_out > checkIn ? f.check_out : null
-  const code = refCode('ENQ')
   const source = ['chat', 'website'].includes(f.source) ? f.source : 'website'
   let message = str(f.message, 2000)
   // From the property page: note which room and how many the guest is interested in.
   const room = propertyId && int(f.room) ? await first<{ name: string }>(c.env, 'SELECT name FROM rooms WHERE id = ? AND property_id = ?', int(f.room), propertyId) : null
   if (str(f.offer)) message = `Offer code: ${str(f.offer, 30).toUpperCase()}${message ? '\n' + message : ''}`
   if (room) message = `Interested in: ${room.name} × ${Math.max(1, int(f.rooms, 1))}${message ? '\n' + message : ''}`
-  // Rule-based auto-assign: staff covering the destination with the fewest open enquiries.
-  const assignee = await first<{ id: number }>(
-    c.env,
-    `SELECT u.id FROM users u LEFT JOIN staff_destinations sd ON sd.user_id = u.id
-     WHERE u.role IN ('sales','manager') AND u.active = 1 AND (sd.destination = ? OR ? IS NULL)
-     ORDER BY (SELECT COUNT(*) FROM enquiries e WHERE e.assigned_to = u.id AND e.status IN ('new','in_progress','quoted')) ASC LIMIT 1`,
-    destination, destination,
-  )
-  const id = await insertId(
-    c.env,
-    `INSERT INTO enquiries (code, user_id, guest_name, phone, email, destination, property_id, check_in, check_out, adults, children, budget, message, source, whatsapp_optin, assigned_to, last_guest_msg_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    code, userId, name, phone, email, destination, propertyId, checkIn, checkOut, Math.max(1, int(f.adults, 2)), Math.max(0, int(f.children)),
-    int(f.budget) || null, message, source, f.whatsapp_optin ? 1 : 0, assignee?.id ?? null, nowIso(),
-  )
-  if (message) await run(c.env, "INSERT INTO messages (enquiry_id, sender, user_id, channel, body) VALUES (?, 'guest', ?, 'website', ?)", id, userId, message)
-  // AI tags + summary happen in the background so the guest never waits.
-  await enqueue(c.env, { type: 'enquiry_ai', enquiryId: id })
-  await notifyStaff(c.env, 'new_enquiry', `New enquiry ${code} from ${name}${destination ? ` for ${destination}` : ''}.`)
+  const { code } = await createEnquiry(c.env, {
+    userId: user && user.role === 'guest' ? user.id : null, name, phone, email, destination, propertyId, checkIn, checkOut,
+    adults: Math.max(1, int(f.adults, 2)), children: Math.max(0, int(f.children)), budget: int(f.budget) || null, message, source, whatsappOptin: !!f.whatsapp_optin,
+  })
   setCookie(c, 'meta_conversion', 'Lead', { path: `/enquiry/thanks/${code}`, httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', maxAge: 120 })
   if (c.req.header('accept')?.includes('application/json')) return c.json({ ok: true, code })
   return c.redirect(`/enquiry/thanks/${code}`, 303)
