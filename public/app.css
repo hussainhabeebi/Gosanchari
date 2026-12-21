@@ -1564,6 +1564,79 @@ html.pb-locked, html.pb-locked body { overflow:hidden; }
 .pb-back, .pb-discount { min-width:48px; padding-left:14px; padding-right:14px; }
 @media (max-width:559px) { .pb-lbl { display:none; } .pb-back { max-width:none; } }
 @media (max-width:979px) { body:has(.pb) .wa-float { display:none; } }
+/* Package Builder: quote card, final actions, premium offer */
+.pb-quote .pb-badge { display:inline-block; margin:2px 0 4px; }
+.pb-lines > div { display:grid; grid-template-columns:30px minmax(0,1fr) auto; align-items:start; }
+.pb-li { width:30px; height:30px; border-radius:9px; background:#eef6f1; display:grid; place-items:center; font-size:1rem; }
+.pb-trust { display:flex; align-items:center; gap:12px; }
+.pb-trust ul { list-style:none; margin:0; padding:0; display:grid; gap:4px; }
+.pb-shield { flex:none; display:grid; }
+.pb-final, .pb-final[hidden] { display:none; }
+.pb-foot { text-align:center; color:var(--muted); font-size:.8rem; margin:18px 0 8px; }
+.pb-proceed-txt { display:flex; flex-direction:column; align-items:center; }
+.pb-proceed-txt small { font-weight:500; font-size:.72rem; opacity:.9; }
+.pb-back-quote { border:0; background:none; color:var(--pb-green); font:inherit; font-weight:700; padding:4px 0; cursor:pointer; }
+.pb-back-quote-b { display:block; margin:14px auto 4px; }
+.pb-prem { display:grid; gap:18px; margin-top:6px; }
+.pb-prem-desc { color:#3a4542; margin:4px 0 12px; line-height:1.5; }
+.pb-prem-price { margin:0; }
+.pb-prem-price > div { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid #edf1ef; }
+.pb-prem-price dt { font-weight:700; } .pb-prem-price dd { margin:0; font-weight:800; text-align:right; }
+.pb-prem-price s { color:var(--muted); font-size:1.2rem; text-decoration-thickness:2px; }
+.pb-prem-member { background:#effaf2; border-radius:14px; padding:14px !important; border:0 !important; margin:6px 0; }
+.pb-prem-member strong { display:block; font-size:clamp(1.9rem,7vw,2.6rem); color:#139a43; line-height:1.1; }
+.pb-prem-member small { display:block; color:#139a43; font-weight:600; font-size:.82rem; }
+.pb-prem-r { border:1px solid #e3ebe6; border-radius:20px; padding:20px 18px; text-align:center; background:#fbfdfc; }
+.pb-prem-r h3 { font-size:1.15rem; font-weight:800; margin:0 0 6px; }
+.pb-qr { width:200px; height:200px; margin:10px auto 6px; background:#fff; border:1px solid #dfe7e2; border-radius:16px; padding:10px; display:grid; place-items:center; position:relative; box-shadow:0 6px 18px rgba(8,40,22,.08); }
+.pb-qr svg { width:100%; height:100%; }
+.pb-qr-lock span { position:absolute; font-size:2rem; background:#fff; border-radius:50%; width:52px; height:52px; display:grid; place-items:center; box-shadow:0 4px 12px rgba(0,0,0,.12); }
+.pb-qr-cap { font-weight:800; margin:4px 0 2px; }
+.pb-or { display:block; color:var(--muted); font-size:.85rem; margin:4px 0 12px; }
+.pb-pay { width:100%; min-height:54px; border-radius:14px; display:flex; align-items:center; justify-content:center; text-decoration:none; }
+.pb-pay-done { display:block; margin-top:10px; font-weight:700; color:var(--pb-green); }
+.pb-prem-note { color:var(--muted); font-size:.82rem; margin:10px 0 0; }
+.pb.is-premium .pb-snap { display:none !important; }
+.pb.is-premium .pb-actions { display:none; }
+.pb.is-premium .pb-main { padding-bottom:18px; }
+@media (min-width:980px) {
+  .area-public:has(.pb-hero) .topbar { position:relative; background:#fff; box-shadow:0 1px 0 #e6ece9; }
+  .pb-hero { padding:44px 0 78px; background-image:url('/design/plan-hero.webp'); background-position:center 45%; }
+  .pb-hero .wrap { display:flex; align-items:baseline; gap:6px 22px; flex-wrap:wrap; }
+  .pb-hero h1 { white-space:nowrap; font-size:2.4rem; }
+  .pb-hero p { padding-left:0; }
+  .pb-hero .wrap, .pb-wrap { max-width:1520px; padding-left:24px; padding-right:24px; }
+  .pb-wrap { margin-top:-46px; }
+  .pb-layout { grid-template-columns:minmax(0,2.2fr) minmax(340px,1fr); gap:20px; }
+  .pb.is-premium .pb-layout { grid-template-columns:1fr; }
+  .pb:has(.pb-actions.is-final) .pb-main { padding-bottom:24px; }
+  .pb-actions.is-final { display:none; }
+  .pb-opts { flex-wrap:nowrap; gap:10px; }
+  .pb-opt { flex:1 1 0; min-width:0; justify-content:center; padding:12px; }
+  .pb-opt > span:last-child { display:block; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pb-opt b, .pb-opt small { display:inline; } .pb-opt b { font-size:.92rem; } .pb-opt small { font-size:.85rem; font-weight:700; }
+  .pb-opt small:before { content:' · '; color:#8a9692; }
+  .pb-route-card { position:relative; padding:16px 20px 14px; background:linear-gradient(90deg,rgba(255,255,255,.9),rgba(255,255,255,.7)),url('/design/plan-hero.webp') center/cover; border-color:#d3e6d9; }
+  .pb-route { overflow:visible; padding:18px 4px 6px; }
+  .pb-stop { min-width:96px; } .pb-stop strong { font-size:.95rem; }
+  .pb-pin { width:28px; height:28px; } .pb-pin:after { inset:8px; }
+  .pb-leg { padding-top:12px; }
+  .pb-days-grid { grid-template-columns:1fr 1fr; gap:14px; }
+  .pb-day { padding:10px; } .pb-day img { width:120px; height:110px; }
+  .pb-quote-main { display:none; }
+  .pb-snap.is-quote { padding:22px; }
+  .pb-snap.is-quote .pb-quote { margin:0; border:0; padding:0; }
+  .pb-snap.is-quote .pb-h3 { font-size:1.3rem; margin-top:0; }
+  .pb-final:not([hidden]) { display:flex; gap:16px; margin-top:18px; }
+  .pb-final .btn { min-height:66px; border-radius:16px; font-size:1.08rem; font-weight:800; }
+  .pb-final .pb-back { flex:1; max-width:none; background:#fff; }
+  .pb-final .pb-discount { flex:1; }
+  .pb-final .pb-cta { flex:1.7; flex-direction:row; gap:12px; }
+  .pb-final .pb-proceed-txt small { font-size:.8rem; }
+  .pb-prem { grid-template-columns:minmax(0,1.25fr) minmax(320px,1fr); gap:40px; align-items:start; padding:6px 8px 4px; }
+  .pb-back-quote:not(.pb-back-quote-b) { display:block; margin:-8px 0 0 auto; }
+  .pb.is-premium .pb-main { padding:28px 32px; }
+}
 
 /* About Go Sanchari: readable story, restrained brand accents and compact mobile spacing. */
 .area-public .about-page { max-width:1000px;padding-top:38px;padding-bottom:54px; }

@@ -673,6 +673,10 @@ admin2Routes.get('/admin/settings', requirePerm('manage_settings'), async (c) =>
         <Field label="Cabs (one per line: Name | models | seats | bags | features | ₹ per day | ₹ per km | ₹ driver bata per day)">
           <textarea name="pb_cabs" rows={5}>{cabLines(s.package_builder.cabs)}</textarea>
         </Field>
+        <div class="row">
+          <Field label="Premium membership fee (₹)" hint="Paid online through PhonePe when PhonePe is set up; otherwise our team collects it."><input type="number" name="pb_fee" min="1" max="10000" value={s.package_builder.premium.fee} /></Field>
+          <Field label="Premium member discount (%)" hint="0 hides the Premium Offer. Applied to the indicative package cost and confirmed by staff in the quote."><input type="number" name="pb_discount" min="0" max="50" step="1" value={s.package_builder.premium.discount_pct} /></Field>
+        </div>
       </section>
 
       <section class="card stack">
@@ -773,7 +777,7 @@ admin2Routes.post('/admin/settings', requirePerm('manage_settings'), async (c) =
   await saveSetting(c.env, 'notifications', notifications)
   await saveSetting(c.env, 'images_transform', f.images_transform === '1')
   const pbCabs = parseCabLines(f.pb_cabs ?? '')
-  await saveSetting(c.env, 'package_builder', { enabled: f.pb_enabled === '1', cabs: pbCabs.length ? pbCabs : s.package_builder.cabs })
+  await saveSetting(c.env, 'package_builder', { enabled: f.pb_enabled === '1', cabs: pbCabs.length ? pbCabs : s.package_builder.cabs, premium: { fee: Math.min(10000, Math.max(1, int(f.pb_fee, 99))), discount_pct: Math.min(50, Math.max(0, int(f.pb_discount, 0))) } })
   await saveSetting(c.env, 'ai', {
     features, assistant_welcome: str(f.ai_welcome, 500), assistant_tone: str(f.ai_tone, 100),
     handoff_topics: (f.ai_handoff ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),

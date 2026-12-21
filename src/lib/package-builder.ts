@@ -2,7 +2,8 @@
 // Prices here are indicative only. The final price always comes from staff in a quotation.
 
 export interface CabOption { key: string; name: string; models: string; seats: number; bags: number; features: string; per_day: number; per_km: number; bata: number }
-export interface PackageBuilderSettings { enabled: boolean; cabs: CabOption[] }
+export interface PremiumSettings { /** Membership fee in rupees. */ fee: number; /** Member discount on the indicative package cost, in %. 0 hides the Premium Offer. */ discount_pct: number }
+export interface PackageBuilderSettings { enabled: boolean; cabs: CabOption[]; premium: PremiumSettings }
 
 export const DEFAULT_CABS: CabOption[] = [
   { key: 'sedan', name: 'Sedan', models: 'Etios / Dzire', seats: 4, bags: 2, features: 'AC · Driver bata included', per_day: 2500, per_km: 13, bata: 400 },
@@ -11,7 +12,15 @@ export const DEFAULT_CABS: CabOption[] = [
   { key: 'tempo', name: 'Tempo Traveller', models: '12–17 seater', seats: 17, bags: 10, features: 'AC · Pushback seats', per_day: 5800, per_km: 28, bata: 700 },
 ]
 
-export const DEFAULT_PACKAGE_BUILDER: PackageBuilderSettings = { enabled: true, cabs: DEFAULT_CABS }
+export const DEFAULT_PACKAGE_BUILDER: PackageBuilderSettings = { enabled: true, cabs: DEFAULT_CABS, premium: { fee: 99, discount_pct: 0 } }
+
+export const premiumActive = (p: PremiumSettings | undefined): p is PremiumSettings => !!p && p.fee > 0 && p.discount_pct > 0 && p.discount_pct < 100
+
+/** Member price: the indicative total less the member discount, rounded down to the nearest ₹100. */
+export function memberPrice(total: number, pct: number): number {
+  if (total <= 0 || pct <= 0) return total
+  return Math.floor((total * (1 - Math.min(pct, 99) / 100)) / 100) * 100
+}
 
 /** One cab per line: Name | models | seats | bags | features | ₹ per day | ₹ per km | ₹ driver bata per day */
 export function parseCabLines(text: string): CabOption[] {
