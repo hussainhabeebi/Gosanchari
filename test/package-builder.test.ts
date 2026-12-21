@@ -6,7 +6,7 @@ import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { packageBuilderRoutes } from '../src/routes/package-builder'
 import { publicRoutes } from '../src/routes/public'
-import { bestOrder, DEFAULT_CABS, estimatePackage, parseCabLines, cabLines, roadKm, routeKm, splitNights, spotsFor } from '../src/lib/package-builder'
+import { bestOrder, DEFAULT_CABS, estimatePackage, memberPrice, parseCabLines, cabLines, premiumActive, roadKm, routeKm, splitNights, spotsFor } from '../src/lib/package-builder'
 
 function fixture() {
   const db = new DatabaseSync(':memory:')
@@ -115,6 +115,34 @@ describe('/plan', () => {
       expect(f.sent.some((m) => m.type === 'enquiry_ai')).toBe(true)
       const bad = await f.app.request('http://localhost/plan/enquiry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'A', phone: '9876543210', plan: { stops: [{ name: 'Atlantis' }] } }) }, f.env)
       expect(bad.status).toBe(400)
+    } finally { f.db.close() }
+  })
+
+  it('keeps the premium offer off until a discount is set, then adds a ₹99 payment link', async () => {
+    expect(premiumActive({ fee: 99, discount_pct: 0 })).toBe(false)
+    expect(premiumActive({ fee: 99, discount_pct: 10 })).toBe(true)
+    expect(memberPrice(41400, 10)).toBe(37200)
+    const f = fixture()
+    try {
+      const off = await (await f.app.request('http://localhost/plan', {}, f.env)).text()
+      expect(off).toContain('"premium":null')
+      f.db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('package_builder', ?, 'now')").run(JSON.stringify({ premium: { fee: 99, discount_pct: 10 } }))
+      await f.env.KV.put('cache:settings:v1', JSON.stringify({ package_builder: { premium: { fee: 99, discount_pct: 10 } } }))
+      Object.assign(f.env, { PHONEPE_CLIENT_ID: 'x', PHONEPE_CLIENT_SECRET: 'y', PHONEPE_CLIENT_VERSION: '1' })
+      const on = await (await f.app.request('http://localhost/plan', {}, f.env)).text()
+      expect(on).toContain('"premium":{"fee":99,"pct":10,"online":true}')
+      const res = await f.app.request('http://localhost/plan/enquiry', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Asha', phone: '9876543210', premium: true, plan: { checkIn: '2027-03-12', adults: 2, stops: [{ name: 'Munnar', nights: 2 }], cab: 'sedan' } }),
+      }, f.env)
+      const j: any = await res.json()
+      expect(j.ok).toBe(true)
+      expect(j.pay).toMatch(/^http:\/\/localhost\/pay\/[\w-]{20,}$/)
+      const link = f.db.prepare('SELECT * FROM payment_links WHERE booking_ref = ?').get(j.code)
+      expect(link.amount).toBe(99)
+      expect(link.status).toBe('pending')
+      const e = f.db.prepare('SELECT message FROM enquiries WHERE code = ?').get(j.code)
+      expect(e.message).toContain('Premium membership requested')
     } finally { f.db.close() }
   })
 })

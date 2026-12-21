@@ -13,6 +13,8 @@
   var sheetBody = root.querySelector('[data-pb-sheet-body]')
   var backdrop = root.querySelector('[data-pb-backdrop]')
   var proceedForm = root.querySelector('[data-pb-proceed]')
+  var finalBar = root.querySelector('[data-pb-final]')
+  var PREM = D.premium || null
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   var STORE = 'gs-plan-v1'
   var DAY = 86400000
@@ -48,6 +50,7 @@
     { key: 'unique', label: 'Tree House & Unique', icon: '🌳', test: function (s) { return s.unique } },
   ]
   var MEALS = { EP: 'Room only', CP: 'Room + Breakfast', MAP: 'Breakfast + Dinner', AP: 'All meals' }
+  var MEALS_SHORT = { EP: 'Stay only', CP: 'Stay + Breakfast', MAP: 'Stay + Breakfast + Dinner', AP: 'Stay + All Meals' }
   var BUDGET_MIN = 1000, BUDGET_MAX = 20000
 
   // ---------- state ----------
@@ -141,12 +144,16 @@
   var lastStep = S.step
   function render(dir) {
     ensureNights()
-    var html = [renderStep1, renderStep2, renderStep3, renderStep4, renderStep5][S.step - 1]()
+    var premium = !!(PREM && S.step === 5 && S.premium)
+    root.classList.toggle('is-premium', premium)
+    var html = premium ? renderPremium() : [renderStep1, renderStep2, renderStep3, renderStep4, renderStep5][S.step - 1]()
     panel.innerHTML = html
     if (!reduceMotion && dir) { panel.classList.remove('pb-in-fwd', 'pb-in-back'); void panel.offsetWidth; panel.classList.add(dir > 0 ? 'pb-in-fwd' : 'pb-in-back') }
     renderActions()
     renderSnap()
+    renderFinal()
     renderSteps()
+    if (premium && S._payUrl) drawQr()
     bindCarousels()
     save()
   }
@@ -363,7 +370,7 @@
   }
 
   function renderStep5() {
-    var est = estimate(), cab = cabByKey(S.cab), opts = optimisations(), it = itinerary()
+    var opts = optimisations(), it = itinerary()
     var stops = [{ name: S.pickup.split(' (')[0], sub: 'Pickup', pin: 'end' }].concat(S.dests.map(function (d) { var s = stayFor(d); return { name: d, sub: plural(S.nights[d], 'Night') + (s ? ' · ' + s.code : ''), pin: 'stay' } })).concat([{ name: S.drop.split(' (')[0], sub: 'Drop', pin: 'end' }])
     var coords = [pickup(S.pickup).coords].concat(S.dests.map(function (d) { return (dest(d) || {}).coords })).concat([pickup(S.drop).coords])
     var route = stops.map(function (s, i) {
@@ -375,8 +382,6 @@
       return '<article class="pb-day"><img src="' + esc(dest(x.dest).image) + '" data-fallback="' + esc(dest(x.dest).fallback) + '" alt="" loading="lazy"><div><h4>Day ' + x.n + ' · ' + esc(x.title) + '</h4><ul>' + x.items.map(function (t) { return '<li>' + esc(t) + '</li>' }).join('') + '</ul></div></article>'
     }).join('')
     var optBtns = opts.map(function (o) { return '<button type="button" class="pb-opt" data-opt="' + o.key + '"><span aria-hidden="true">' + o.icon + '</span><span><b>' + esc(o.label) + '</b><small>' + esc(o.meta) + '</small></span></button>' }).join('')
-    var stayLines = S.dests.filter(function (d) { return stayFor(d) }).map(function (d) { return d + ' (' + S.nights[d] + 'N · ' + stayFor(d).code + ')' }).join(' + ')
-    var unpriced = S.dests.some(function (d) { var s = stayFor(d); return s && !s.price })
     var tips = S.tips && S.tips.length ? '<div class="pb-tips"><strong>✨ AI tips for your trip</strong><ul>' + S.tips.map(function (t) { return '<li>' + esc(t) + '</li>' }).join('') + '</ul><small class="muted">Suggestions only — our team confirms everything in your quote.</small></div>' : ''
     return '<div class="pb-row"><h2 class="pb-title">Your <span>AI-Optimized</span> Kerala Itinerary</h2><em class="pb-note">Comfortable pacing & scenic routes</em></div>' +
       '<div class="pb-opts">' + optBtns + '</div>' +
@@ -385,15 +390,71 @@
       '<section class="pb-route-card"><div class="pb-row"><h3 class="pb-h3 pb-h3-tight">Your Route: ' + esc(stops.map(function (s) { return s.name }).join(' → ')) + '</h3>' + (km() ? '<em class="pb-note">Approx. ' + km() + ' km</em>' : '') + '</div>' +
       '<div class="pb-route">' + route + '</div></section>' +
       '<div class="pb-days-grid">' + dayCards + '</div>' +
-      '<section class="pb-quote" aria-label="Package quote summary"><div class="pb-row"><h3 class="pb-h3 pb-h3-tight">Package Quote Summary</h3><span class="pb-badge">' + S.meal + ' Plan (' + esc(MEALS[S.meal]) + ')</span></div>' +
+      quoteHtml('pb-quote-main')
+  }
+
+  function quoteHtml(cls) {
+    var est = estimate(), cab = cabByKey(S.cab)
+    var stayLines = S.dests.filter(function (d) { return stayFor(d) }).map(function (d) { return d + ' (' + S.nights[d] + 'N · ' + stayFor(d).code + ')' }).join(' + ')
+    var unpriced = S.dests.some(function (d) { var s = stayFor(d); return s && !s.price })
+    var line = function (icon, t, sub, v, ok) { return '<div><span class="pb-li" aria-hidden="true">' + icon + '</span><dt>' + t + '<small>' + sub + '</small></dt><dd' + (ok ? ' class="ok"' : '') + '>' + v + '</dd></div>' }
+    return '<section class="pb-quote ' + cls + '" aria-label="Package quote summary"><h3 class="pb-h3 pb-h3-tight">Package Quote Summary</h3><span class="pb-badge">' + S.meal + ' Plan (' + esc(MEALS_SHORT[S.meal]) + ')</span>' +
       '<dl class="pb-lines">' +
-      '<div><dt>🏨 Stays<small>' + esc(stayLines || 'Our team will suggest stays') + ' · ' + plural(S.rooms, 'room') + '</small></dt><dd>' + (est.stay ? money(est.stay) : 'On request') + '</dd></div>' +
-      '<div><dt>🚗 Transport<small>' + (cab ? esc(cab.name) + ' · ' + plural(totalNights() + 1, 'day') + (S.cabMode === 'km' ? ' · ~' + km() + ' km + bata' : ' · driver bata') : 'Not needed') + '</small></dt><dd>' + (est.cab ? money(est.cab) : '—') + '</dd></div>' +
-      '<div><dt>🔭 Sightseeing<small>Custom curated route; tickets extra</small></dt><dd class="ok">Included</dd></div>' +
-      '<div><dt>🧾 GST / Taxes<small>Confirmed in your final quote</small></dt><dd>As applicable</dd></div></dl>' +
+      line('🏨', 'Stays', esc(stayLines || 'Our team will suggest stays') + ' · ' + plural(S.rooms, 'room'), est.stay ? money(est.stay) : 'On request') +
+      line('🚗', 'Transport', cab ? esc(cab.name) + ' · ' + plural(totalNights() + 1, 'day') + (S.cabMode === 'km' ? ' · ~' + km() + ' km + bata' : ' · driver bata') : 'Not needed', est.cab ? money(est.cab) : '—') +
+      line('🔭', 'Sightseeing', 'Custom curated route; tickets extra', 'Included', true) +
+      line('🧾', 'GST / Taxes', 'Confirmed in your final quote', 'As applicable') + '</dl>' +
       '<div class="pb-total"><span>Indicative Package Cost</span><strong data-count="' + est.total + '">' + money(est.total) + '</strong><small>For ' + plural(S.adults, 'adult') + (S.kids ? ' + ' + plural(S.kids, 'kid') : '') + ' · no booking yet' + (unpriced ? ' · some stays priced on request' : '') + '</small></div>' +
       (S.coupon ? '<p class="pb-coupon-on">🎁 Offer <code>' + esc(S.coupon) + '</code> will be applied by our team in your quote. <button type="button" class="link" data-coupon="">Remove</button></p>' : '') +
-      '<ul class="pb-trust"><li>✓ 24/7 on-trip WhatsApp support</li><li>✓ Verified GS properties</li><li>✓ Final price confirmed before you pay</li></ul></section>'
+      '<div class="pb-trust"><span class="pb-shield" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z" fill="#0b6b34"/><path d="M8 12l3 3 5-6" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><ul><li>✓ 24/7 on-trip WhatsApp support</li><li>✓ Verified GS properties, final price before you pay</li></ul></div></section>'
+  }
+
+  function actionButtons(big) {
+    var discount = PREM || D.coupons.length
+    return '<button type="button" class="btn btn-outline pb-back" data-goto="1" aria-label="Edit the itinerary"><span aria-hidden="true">✎</span><span class="pb-lbl"> Edit the Itinerary</span></button>' +
+      (discount ? '<button type="button" class="btn pb-discount" data-discount aria-label="Get instant discount"><span aria-hidden="true">🎁</span><span class="pb-lbl"> Get Instant Discount</span></button>' : '') +
+      '<button type="button" class="btn pb-cta pb-proceed-btn" data-proceed>' + (big ? '<svg class="pb-wa-ico" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>' : '') +
+      '<span class="pb-proceed-txt"><span>Proceed with This Journey →</span><small>Get full summary & book on WhatsApp</small></span></button>'
+  }
+  function renderFinal() {
+    if (!finalBar) return
+    var on = S.step === 5 && !(PREM && S.premium)
+    finalBar.hidden = !on
+    finalBar.innerHTML = on ? actionButtons(true) : ''
+  }
+
+  function renderPremium() {
+    var est = estimate(), member = memberPrice(est.total), save = est.total - member
+    var qr = S._payUrl
+      ? '<div class="pb-qr" data-pb-qr aria-label="QR code to pay ' + money(PREM.fee) + '"></div><p class="pb-qr-cap">Scan to pay ' + money(PREM.fee) + '</p><span class="pb-or">or</span><a class="btn pb-cta pb-pay" href="' + esc(S._payUrl) + '" target="_blank" rel="noopener">Pay ' + money(PREM.fee) + ' on this device</a>' +
+        '<a class="pb-pay-done" href="/enquiry/thanks/' + esc(S._payCode || '') + '">I have paid — continue →</a>'
+      : '<div class="pb-qr pb-qr-lock" aria-hidden="true"><svg viewBox="0 0 29 29" width="150" height="150"><path fill="#cfd8d3" d="M0 0h9v9H0zM2 2v5h5V2zM20 0h9v9h-9zm2 2v5h5V2zM0 20h9v9H0zm2 2v5h5v-5zM11 0h2v2h-2zm4 0h3v2h-3zm-4 4h3v3h-3zm5 0h2v5h-2zM0 11h3v2H0zm5 0h4v2H5zm6 0h7v2h-7zm9 0h2v4h-2zm4 0h5v2h-5zM11 15h2v4h-2zm4 0h4v2h-4zm9 0h5v3h-5zm-4 4h3v3h-3zm-9 2h3v3h-3zm5 0h3v2h-3zm9 2h5v2h-5zm-9 2h2v4h-2zm4 0h4v4h-4z"/></svg><span>🔒</span></div>' +
+        '<p class="pb-qr-cap">' + (PREM.online ? 'Scan to pay ' + money(PREM.fee) : 'Membership fee ' + money(PREM.fee)) + '</p><span class="pb-or">' + (PREM.online ? 'Your QR appears after you share your details' : 'Our team shares the payment link on WhatsApp') + '</span>' +
+        '<button type="button" class="btn pb-cta pb-pay" data-premium-pay>Pay ' + money(PREM.fee) + ' & Unlock Offer</button>'
+    return '<button type="button" class="pb-back-quote" data-premium-back>← Back to Package Quote</button>' +
+      '<div class="pb-prem">' +
+      '<div class="pb-prem-l"><h2 class="pb-title">Unlock Your <span>Premium Offer</span></h2>' +
+      '<p class="pb-prem-desc">Join Go Sanchari Premium for ' + money(PREM.fee) + ' and get ' + PREM.pct + '% off this package. Our team applies the member price to your final quote.</p>' +
+      '<dl class="pb-prem-price"><div><dt>Your package cost</dt><dd><s>' + money(est.total) + '</s></dd></div>' +
+      '<div class="pb-prem-member"><dt>Premium member price</dt><dd><strong>' + money(member) + '</strong><small>You save ' + money(save) + ' on your package</small></dd></div>' +
+      '<div><dt>Membership fee</dt><dd>' + money(PREM.fee) + '</dd></div></dl></div>' +
+      '<div class="pb-prem-r"><h3>Activate Premium Membership</h3>' + qr +
+      '<p class="pb-prem-note">' + money(PREM.fee) + ' payable now. Package cost is separate.</p></div>' +
+      '</div><button type="button" class="pb-back-quote pb-back-quote-b" data-premium-back>← Back to Package Quote</button>'
+  }
+  function memberPrice(total) { return Math.max(0, Math.floor(total * (1 - PREM.pct / 100) / 100) * 100) }
+  var qrLoading = false
+  function drawQr() {
+    var box = panel.querySelector('[data-pb-qr]')
+    if (!box) return
+    if (typeof window.qrcode !== 'function') {
+      if (qrLoading) return
+      qrLoading = true
+      var sc = document.createElement('script'); sc.src = '/vendor/qrcode-generator-1.4.4.js'; sc.onload = drawQr; document.head.appendChild(sc)
+      return
+    }
+    var q = window.qrcode(0, 'M'); q.addData(S._payUrl); q.make()
+    box.innerHTML = q.createSvgTag({ cellSize: 5, margin: 2, scalable: true })
   }
 
   function renderActions() {
@@ -415,9 +476,7 @@
       next = '<button type="button" class="btn pb-cta" data-next>' + (S.day < total ? 'Next: Day ' + (S.day + 1) + ' Sightseeing →' : 'Optimize My Itinerary ✨') + '</button>'
     }
     if (S.step === 5) {
-      back = '<button type="button" class="btn btn-outline pb-back" data-goto="1" aria-label="Edit the itinerary"><span aria-hidden="true">✎</span><span class="pb-lbl"> Edit the Itinerary</span></button>'
-      next = (D.coupons.length ? '<button type="button" class="btn pb-discount" data-discount aria-label="Get instant discount"><span aria-hidden="true">🎁</span><span class="pb-lbl"> Get Instant Discount</span></button>' : '') +
-        '<button type="button" class="btn pb-cta pb-proceed-btn" data-proceed><span>Proceed with This Journey →</span><small>Get full summary & book on WhatsApp</small></button>'
+      next = PREM && S.premium ? '<button type="button" class="btn btn-outline pb-back" data-premium-back><span aria-hidden="true">←</span><span class="pb-lbl"> Back to Package Quote</span></button>' : actionButtons(false)
     }
     var mini = '<button type="button" class="pb-mini" data-open-snap aria-label="Show trip snapshot"><small>' + (S.step >= 3 && S.cab ? 'Stay + Cab' : 'Estimate') + '</small><strong>' + (est.total ? money(est.total) : '—') + '</strong></button>'
     actions.classList.toggle('is-final', S.step === 5)
@@ -425,6 +484,8 @@
   }
 
   function renderSnap(asSheet) {
+    if (S.step === 5 && !asSheet) { snap.innerHTML = quoteHtml('pb-quote-side'); snap.classList.add('is-quote'); return }
+    snap.classList.remove('is-quote')
     var est = estimate(), cab = cabByKey(S.cab), rows = []
     var row = function (icon, k, v) { rows.push('<div class="pb-snap-row"><span aria-hidden="true">' + icon + '</span><dt>' + esc(k) + '</dt><dd>' + v + '</dd></div>') }
     if (S.step <= 1) {
@@ -466,6 +527,7 @@
     opts = opts || {}
     var dir = step > S.step || (step === S.step && opts.fwd) ? 1 : -1
     S.step = step
+    if (step !== 5) S.premium = false
     if (opts.destIdx != null) S.destIdx = opts.destIdx
     if (opts.day != null) S.day = opts.day
     if (!opts.noHistory) history.pushState({ pb: 1, step: S.step, destIdx: S.destIdx, day: S.day }, '', '#step-' + S.step)
@@ -498,6 +560,7 @@
     if (!sheet.hidden) { closeSheet(true); return }
     var st = e.state && e.state.pb ? e.state : { step: 1, destIdx: 0, day: 1 }
     var dir = st.step >= S.step ? 1 : -1
+    S.premium = !!st.premium
     S.step = Math.min(st.step, maxReachable()); S.destIdx = Math.min(st.destIdx || 0, Math.max(0, S.dests.length - 1)); S.day = st.day || 1
     render(dir)
   })
@@ -577,9 +640,14 @@
     if (t.matches('[data-opt]')) { applyOpt(a('data-opt')); return }
     if (t.matches('[data-ask-ai]')) { askAi(t); return }
     if (t.matches('[data-open-snap]')) { openSheet(renderSnap(true)); return }
-    if (t.matches('[data-discount]')) { openSheet(discountsHtml()); return }
+    if (t.matches('[data-discount]')) {
+      if (PREM) { S.premium = true; history.pushState({ pb: 1, step: 5, premium: 1 }, '', '#premium'); render(1); window.scrollTo({ top: root.querySelector('.pb-wrap').getBoundingClientRect().top + window.scrollY - 70, behavior: reduceMotion ? 'auto' : 'smooth' }); return }
+      openSheet(discountsHtml()); return
+    }
+    if (t.matches('[data-premium-back]')) { if (history.state && history.state.premium) history.back(); else { S.premium = false; render(-1) } return }
+    if (t.matches('[data-premium-pay]')) { S._premiumPay = true; openSheet(summaryHtml(), true); return }
     if (t.matches('[data-coupon]')) { S.coupon = a('data-coupon'); closeSheet(); render(); toast(S.coupon ? 'Offer ' + S.coupon + ' added to your package' : 'Offer removed'); return }
-    if (t.matches('[data-proceed]')) { openSheet(summaryHtml(), true); return }
+    if (t.matches('[data-proceed]')) { S._premiumPay = false; openSheet(summaryHtml(), true); return }
     if (t.matches('[data-close-sheet]')) { closeSheet(); return }
   })
   root.addEventListener('change', function (e) {
@@ -666,10 +734,17 @@
     err.hidden = true; btn.disabled = true; btn.textContent = 'Sending…'
     fetch('/plan/enquiry', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ name: f.get('name'), phone: f.get('phone'), email: f.get('email'), whatsapp_optin: !!f.get('whatsapp_optin'), turnstile: f.get('cf-turnstile-response') || '', plan: planPayload() }),
+      body: JSON.stringify({ name: f.get('name'), phone: f.get('phone'), email: f.get('email'), whatsapp_optin: !!f.get('whatsapp_optin'), turnstile: f.get('cf-turnstile-response') || '', plan: planPayload(), premium: !!(PREM && S._premiumPay) }),
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) {
         if (!res.ok || !res.j.ok) throw new Error(res.j.error || 'Something went wrong. Please try again.')
+        if (res.j.pay) {
+          S._payUrl = res.j.pay; S._payCode = res.j.code
+          btn.disabled = false; btn.textContent = 'Send my package request →'
+          closeSheet(); render(); toast('Request sent! Scan the QR to pay the membership fee.')
+          try { localStorage.removeItem(STORE) } catch (x) {}
+          return
+        }
         try { localStorage.removeItem(STORE) } catch (x) {}
         location.href = res.j.redirect
       })

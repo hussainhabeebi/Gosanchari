@@ -6,7 +6,7 @@ import { setCookie } from 'hono/cookie'
 import type { AppEnv } from '../env'
 import { page } from '../views/layout'
 import { jsonScript, Turnstile } from '../views/components'
-import { all } from '../lib/db'
+import { all, run } from '../lib/db'
 import { aiEnabled, aiJson } from '../lib/ai'
 import { rateLimit } from '../lib/auth'
 import { COVER_PHOTO_SQL, stayTypeLabel } from '../lib/catalog'
@@ -14,9 +14,10 @@ import { createEnquiry } from '../lib/enquiries'
 import { mediaUrl, verifyTurnstile } from '../lib/integrations'
 import { FACILITIES } from '../lib/search'
 import { getSettings } from '../lib/settings'
-import { coordsFor, estimatePackage, PICKUP_POINTS, roomsFor, routeKm, spotsFor, type CabOption, type Spot } from '../lib/package-builder'
+import { coordsFor, estimatePackage, memberPrice, PICKUP_POINTS, premiumActive, roomsFor, routeKm, spotsFor, type CabOption, type Spot } from '../lib/package-builder'
+import { phonepeConfigured, phonepeEnv } from '../lib/phonepe'
 import type { NearbyPlace } from '../lib/types'
-import { addDays, fmtDate, int, isDate, money, normalizePhone, parseJson, str, todayIST } from '../lib/util'
+import { addDays, fmtDate, int, isDate, money, normalizePhone, parseJson, randomToken, str, todayIST } from '../lib/util'
 import { clientIp } from './helpers'
 import { propertyCode } from '../lib/privacy'
 
@@ -123,6 +124,7 @@ packageBuilderRoutes.get('/plan', async (c) => {
     today, defaultIn: addDays(today, 14), dests, pickups: PICKUP_POINTS.map((p) => ({ name: p.name, coords: [p.lat, p.lng] })),
     cabs: settings.package_builder.cabs, coupons: coupons.map((x) => ({ code: x.code, title: x.title || (x.discount_type === 'pct' ? `${x.discount_value}% off` : `${money(x.discount_value)} off`), valid: fmtDate(x.valid_to) })),
     whatsapp: settings.business.whatsapp.replace(/\D/g, ''), ai: await aiEnabled(c.env, 'package_ai').catch(() => false), prefill,
+    premium: premiumActive(settings.package_builder.premium) ? { fee: settings.package_builder.premium.fee, pct: settings.package_builder.premium.discount_pct, online: phonepeConfigured(c.env) } : null,
   }
   const steps = ['Trip Setup', 'Resort', 'Cab', 'Sightseeing', 'AI Optimize']
   return page(c, {
@@ -151,6 +153,8 @@ packageBuilderRoutes.get('/plan', async (c) => {
           </main>
           <aside class="pb-snap card" data-pb-snap aria-label="Your trip snapshot"></aside>
         </div>
+        <div class="pb-final" data-pb-final hidden></div>
+        <p class="pb-foot">{settings.business.name} • {settings.business.address} • Trusted Kerala Stays &amp; Holiday Planners</p>
       </div>
       <div class="pb-sheet-backdrop" data-pb-backdrop hidden></div>
       <div class="pb-sheet" data-pb-sheet role="dialog" aria-modal="true" aria-labelledby="pb-sheet-title" hidden>
@@ -165,7 +169,7 @@ packageBuilderRoutes.get('/plan', async (c) => {
           <label class="check"><input type="checkbox" name="whatsapp_optin" value="1" checked /> Send me updates on WhatsApp</label>
           <Turnstile siteKey={c.env.TURNSTILE_SITE_KEY} />
           <p class="error small" data-pb-error hidden></p>
-          <button class="btn btn-lg pb-cta">Send my package request →</button>
+          <button class="btn btn-lg pb-cta" data-pb-submit>Send my package request →</button>
         </form>
       </div>
     </div>
@@ -173,7 +177,7 @@ packageBuilderRoutes.get('/plan', async (c) => {
 })
 
 interface PlanBody {
-  name?: string; phone?: string; email?: string; whatsapp_optin?: boolean; turnstile?: string
+  name?: string; phone?: string; email?: string; whatsapp_optin?: boolean; turnstile?: string; premium?: boolean
   plan?: {
     checkIn?: string; adults?: number; kids?: number; rooms?: number; pickup?: string; drop?: string; meal?: string
     stops?: { name?: string; nights?: number; stay?: number; spots?: string[][] }[]
@@ -235,13 +239,27 @@ packageBuilderRoutes.post('/plan/enquiry', async (c) => {
   const s = await summarisePlan(c.env, settings.package_builder.cabs, body.plan ?? {})
   if (!s.stops.length) return c.json({ error: 'Please choose at least one destination.' }, 400)
   const user = c.get('user')
+  const premium = body.premium === true && premiumActive(settings.package_builder.premium) ? settings.package_builder.premium : null
+  let message = s.message
+  if (premium) {
+    const member = memberPrice(s.est.total, premium.discount_pct)
+    message = `⭐ Premium membership requested · fee ${money(premium.fee)} · member price ${money(member)} (${premium.discount_pct}% off ${money(s.est.total)})\n${message}`.slice(0, 2000)
+  }
   const { code } = await createEnquiry(c.env, {
     userId: user && user.role === 'guest' ? user.id : null, name, phone, email: str(body.email, 120) || null,
     destination: s.stops[0].dest.name, propertyId: s.stops.find((x) => x.stay)?.stay?.id ?? null, checkIn: s.checkIn, checkOut: s.checkOut,
-    adults: s.adults, children: s.kids, budget: s.est.total || null, message: s.message, source: 'website', whatsappOptin: body.whatsapp_optin !== false,
+    adults: s.adults, children: s.kids, budget: s.est.total || null, message, source: 'website', whatsappOptin: body.whatsapp_optin !== false,
   })
   setCookie(c, 'meta_conversion', 'Lead', { path: `/enquiry/thanks/${code}`, httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', maxAge: 120 })
-  return c.json({ ok: true, code, redirect: `/enquiry/thanks/${code}` })
+  let pay: string | null = null
+  if (premium && phonepeConfigured(c.env)) {
+    const token = randomToken(24)
+    const expires = new Date(Date.now() + 2 * 86400000).toISOString()
+    await run(c.env, `INSERT INTO payment_links (token, booking_ref, guest_name, guest_phone, amount, note, mode, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      token, code, name, phone, premium.fee, 'Go Sanchari Premium Membership', phonepeEnv(c.env), expires)
+    pay = `${(c.env.SITE_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/pay/${token}`
+  }
+  return c.json({ ok: true, code, redirect: `/enquiry/thanks/${code}`, pay })
 })
 
 // "Ask AI": short trip tips for a custom request. AI suggests; staff confirm everything in the quote.
