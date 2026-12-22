@@ -80,5 +80,11 @@ describe('website search by code or name', () => {
     expect(byCode).toContain(property.public_name)
     const byName = await (await app.request(`/api/public/suggest?q=${encodeURIComponent(property.name)}`, {}, env)).json() as { stays: unknown[] }
     expect(byName.stays).toHaveLength(0)
+    // Suggestions link to the public URL, never the real slug (JSON is not rewritten by the mask).
+    const sug = await (await app.request(`/api/public/suggest?q=${encodeURIComponent(property.destination)}`, {}, env)).text()
+    const real = (env.DB.prepare('SELECT slug FROM properties WHERE id = ?').bind(property.id))
+    const { slug } = await real.first() as { slug: string }
+    expect(sug).toContain('"slug":"')
+    expect(sug).not.toContain(`"slug":"${slug}"`)
   })
 })

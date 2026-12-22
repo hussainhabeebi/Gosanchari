@@ -114,6 +114,8 @@ export const overridePeakKey = (s: SeasonRate) => s.room_id != null && s.source?
 /** A staff-entered base tariff still carries the explicitly configured common peak charges. */
 export const peaksForQuotedRate = (seasons: SeasonRate[]) => seasons.filter(s => commonPeakKey(s) || overridePeakKey(s))
 
+const isPctOnly = (s: SeasonRate) => s.source !== 'wizard' && !(s.rate != null && s.rate > 0) && s.pct_adjust != null
+
 const isSupplementOnly = (s: SeasonRate) => (!!s.supplement || ((commonPeakKey(s) || overridePeakKey(s)) && s.supplement === 0)) && !(s.rate && s.rate > 0) && s.pct_adjust == null
 
 /** Season types, in the order they win when dates overlap (special first). */
@@ -224,6 +226,12 @@ function seasonFor(room: RoomRates, seasons: SeasonRate[], date: string, has?: (
   return matching[0]
 }
 
+/** The rate row that sets tonight's Direct rate (for staff: "which rate is the site using?"); undefined = the
+ *  room's regular rate, because no date range covers the night. */
+export function rateRowOn(room: RoomRates, seasons: SeasonRate[], date: string, plan?: string | null): SeasonRate | undefined {
+  return seasonFor(room, seasons, date, undefined, plan)
+}
+
 /** New wizard peaks use stable keys; legacy records retain their name-based precedence. */
 function supplementsOn(room: RoomRates, seasons: SeasonRate[], date: string): SeasonRate[] {
   const matching = seasonsOn(room, seasons, date).filter(isSupplementOnly)
@@ -251,14 +259,17 @@ export function nightlyRate(room: RoomRates, seasons: SeasonRate[], date: string
   const regular = isWeekend && room.weekend_rate ? room.weekend_rate : room.base_rate
   const s = seasonFor(room, seasons, date, undefined, plan)
   let line: NightLine = { date, rate: regular, label: isWeekend && room.weekend_rate ? 'Weekend' : 'Standard' }
-  if (s?.source === 'wizard') {
-    // Matrix blanks are intentional, including a blank weekend Direct cell.
-    const direct = isWeekend ? s.weekend_rate : s.rate
-    line = { date, rate: direct != null && direct > 0 ? direct : 0, label: s.name }
-  } else if (s) {
-    if (s.rate != null && s.rate > 0) line = { date, rate: Math.round(isWeekend && s.weekend_rate ? s.weekend_rate : s.rate), label: s.name }
-    else if (s.pct_adjust != null) line = { date, rate: Math.round(regular * (1 + s.pct_adjust / 100)), label: s.name }
-  }
+  // Direct rate a fixed-rate row sets (wizard matrix blanks are intentional, including a blank weekend Direct cell).
+  const directOf = (x: SeasonRate): NightLine => x.source === 'wizard'
+    ? { date, rate: (isWeekend ? x.weekend_rate : x.rate) ?? 0, label: x.name }
+    : x.rate != null && x.rate > 0 ? { date, rate: Math.round(isWeekend && x.weekend_rate ? x.weekend_rate : x.rate), label: x.name } : line
+  if (s && isPctOnly(s)) {
+    // A percentage rule (e.g. "Christmas & New Year +25%") adjusts the rate that would apply without it: the Room
+    // Rates table when there is one, not the room's legacy base rate (which made Direct disagree with Staff).
+    const under = seasonFor(room, seasons, date, (x) => !isPctOnly(x), plan)
+    const base = under ? directOf(under) : line
+    line = { date, rate: base.rate > 0 ? Math.round(base.rate * (1 + s.pct_adjust! / 100)) : 0, label: s.name }
+  } else if (s) line = directOf(s)
   if (!(line.rate > 0)) return { date, rate: 0, label: PERSONALISED_OFFER }
   for (const sup of supplementsOn(room, seasons, date)) line = { date, rate: line.rate + (sup.supplement ?? 0), label: `${line.label} + ${sup.name}` }
   return line

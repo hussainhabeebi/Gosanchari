@@ -60,7 +60,9 @@ describe('homepage search: resort name, place or destination', () => {
     const f = fixture()
     const res = await f.get('/api/public/suggest?q=moonl')
     const body = await res.json() as any
-    expect(body.stays.map((s: any) => s.slug)).toEqual(['moonlight-foggy-woods-vagamon', 'moonlight-magic-mountain-vagamon'])
+    // Guests get the public URL, never the real slug.
+    expect(body.stays).toHaveLength(2)
+    for (const st of body.stays) expect(st.slug).toMatch(/-gs\d+$/)
     expect(Object.keys(body.stays[0]).sort()).toEqual(['destination', 'name', 'slug'])
     expect(JSON.stringify(body)).not.toMatch(/987654|876543/)
     const place = await (await f.get('/api/public/suggest?q=vagam')).json() as any

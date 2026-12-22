@@ -30,7 +30,7 @@ import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhon
 import { clientIp, form, redirectMsg } from './helpers'
 import { createEnquiry } from '../lib/enquiries'
 import { homePlanDestinations } from './package-builder'
-import { canSeeRealNames, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
+import { canSeeRealNames, defaultPublicSlug, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
 
@@ -198,7 +198,9 @@ publicRoutes.get('/api/public/suggest', async (c) => {
     const real = canSeeRealNames(c.get('user'))
     const where = words.map(w => `(COALESCE(p.public_name, '') LIKE ? ESCAPE '\\' OR p.destination LIKE ? ESCAPE '\\'${idFromPropertyCode(w) ? ' OR p.id = ?' : ''}${real ? " OR p.name LIKE ? ESCAPE '\\'" : ''})`).join(' AND ')
     const binds = words.flatMap(w => { const like = `%${w.replace(/[\\%_]/g, m => '\\' + m)}%`; const id = idFromPropertyCode(w); return [like, like, ...(id ? [id] : []), ...(real ? [like] : [])] })
-    stays = await all<{ name: string; destination: string; slug: string }>(c.env, `SELECT p.name, p.destination, p.slug FROM properties p WHERE p.status = 'live' AND ${where} ORDER BY (COALESCE(p.public_name, '') LIKE ? ESCAPE '\\') DESC, p.featured DESC, p.rating_avg DESC, p.name LIMIT 6`, ...binds, `${q.replace(/[\\%_]/g, m => '\\' + m)}%`)
+    const rows = await all<{ id: number; name: string; destination: string; slug: string; type: string; stay_type: string | null; public_slug: string | null }>(c.env, `SELECT p.id, p.name, p.destination, p.slug, p.type, p.stay_type, p.public_slug FROM properties p WHERE p.status = 'live' AND ${where} ORDER BY (COALESCE(p.public_name, '') LIKE ? ESCAPE '\\') DESC, p.featured DESC, p.rating_avg DESC, p.name LIMIT 6`, ...binds, `${q.replace(/[\\%_]/g, m => '\\' + m)}%`)
+    // JSON slugs are not rewritten by the name mask: guests get the public URL, never the real one.
+    stays = rows.map((r) => ({ name: r.name, destination: r.destination, slug: real ? r.slug : r.public_slug?.trim() || defaultPublicSlug(r) }))
   }
   c.header('Cache-Control', 'public, max-age=60')
   return c.json({ destinations: destinationsFound, stays })
@@ -1205,6 +1207,7 @@ function RoomRate({ rate, staffView }: { rate: DisplayRate | undefined; staffVie
         ? <><div class="price">{rate.from ? <small class="muted">from </small> : null}{money(rate.direct)}</div><div class="muted small">per night{rate.from ? '' : ' tonight'} · final price depends on your dates</div></>
         : <p class="muted small">For a personalised offer, fill in your details below and enquire.</p>}
       {staffView && <div class="small internal">Staff rate: {rate?.staff ? money(rate.staff) : 'Not supplied'}</div>}
+      {staffView && rate?.source && <div class="small muted rate-source">{rate.source}</div>}
     </>
   )
 }

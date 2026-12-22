@@ -12,6 +12,8 @@ function fixture(seasons: { from: string; to: string; direct: number | null; sta
   const db = new DatabaseSync(':memory:')
   for (const file of readdirSync('migrations').filter((f: string) => f.endsWith('.sql')).sort()) db.exec(readFileSync('migrations/' + file, 'utf8'))
   db.exec(readFileSync('seed/seed.sql', 'utf8'))
+  // Seed demo seasons (e.g. a site-wide Christmas +25%) would make these tests depend on today's date.
+  db.exec('DELETE FROM season_rates')
   const id = Number(db.prepare("INSERT INTO properties(slug,name,type,destination,status,rate_meal_plan,weekend_nights) VALUES ('moonlight-foggy-woods-vagamon','Moonlight Foggy Woods','resort','Vagamon','live','CP','')").run().lastInsertRowid)
   const room = Number(db.prepare("INSERT INTO rooms(property_id,name,base_rate,capacity,units) VALUES (?,'Dome',0,2,3)").run(id).lastInsertRowid)
   for (const s of seasons) db.prepare("INSERT INTO season_rates(property_id,room_id,name,start_date,end_date,rate,weekend_rate,staff_rate,staff_weekend_rate,net_rate,net_weekend_rate,kind,meal_plan,source) VALUES (?,?,'Season',?,?,?,?,?,?,?,?,'season','CP','wizard')").run(id, room, s.from, s.to, s.direct, s.direct, s.staff, s.staff, s.net, s.net)
@@ -26,7 +28,7 @@ function fixture(seasons: { from: string; to: string; direct: number | null; sta
     return new Hono<any>().use('*', async (c, next) => { if (user) c.set('user', user); await next() }).route('/', publicRoutes)
   }
   const html = async (role?: string, path = '/stay/moonlight-foggy-woods-vagamon') => (await as(role).request('http://localhost' + path, {}, env)).text()
-  return { html, room }
+  return { html, room, db, id }
 }
 const rooms = (html: string) => html.slice(html.indexOf('class="prop-layout"'), html.indexOf('class="mobile-book-bar"'))
 const today = todayIST()
@@ -47,6 +49,26 @@ describe('property page room rates from the Room Rates wizard', () => {
     const roomPage = await f.html(undefined, `/stay/moonlight-foggy-woods-vagamon/room/${f.room}`)
     expect(roomPage).toContain('₹7,500')
     expect(roomPage).not.toMatch(/6,200|5,100/)
+  })
+
+  it('a site-wide percentage rule adjusts the Room Rates Direct rate, not the legacy base rate', async () => {
+    const f = fixture([{ from: addDays(today, -10), to: addDays(today, 60), direct: 11500, staff: 9700, net: 8500 }])
+    f.db.prepare('UPDATE rooms SET base_rate = 7600 WHERE id = ?').run(f.room)
+    f.db.prepare("INSERT INTO season_rates(property_id,room_id,name,start_date,end_date,pct_adjust,kind) VALUES (NULL,NULL,'Christmas & New Year',?,?,25,'special')").run(addDays(today, -1), addDays(today, 1))
+    const staff = rooms(await f.html('staff'))
+    expect(staff).toContain('₹14,375') // 11,500 + 25%, not 7,600 + 25% = 9,500
+    expect(staff).not.toContain('₹9,500')
+    expect(staff).toContain('Staff rate: ₹9,700')
+    expect(staff).toContain('Tonight includes &quot;Christmas &amp; New Year&quot; +25%')
+    expect(staff).toContain('every property')
+  })
+
+  it('tells staff (only) which date range sets tonight\'s rate', async () => {
+    const f = fixture([{ from: addDays(today, -10), to: addDays(today, 60), direct: 7500, staff: 6200, net: 5100 }])
+    expect(rooms(await f.html('staff'))).toMatch(/Tonight uses the Season rate .+ – .+ \(CP\), from Room Rates\./)
+    expect(await f.html()).not.toContain('Tonight uses')
+    const none = fixture([{ from: addDays(today, 30), to: addDays(today, 60), direct: 7500, staff: 6200, net: 5100 }])
+    expect(rooms(await none.html('staff'))).toContain('no Room Rates date range covers today')
   })
 
   it('shows "from" the lowest upcoming Direct rate when tonight has none', async () => {
