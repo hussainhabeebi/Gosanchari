@@ -1,7 +1,24 @@
 # Public GA4 activation checklist
 
-Measurement ID: `G-GKM3ZDK7XT`. The implementation is **disabled by default**.
-No deployment settings, database content or Google account settings were changed.
+Measurement ID: `G-GKM3ZDK7XT`. **Activated** (Dec 2026): the owner confirmed the privacy policy, turned Enhanced
+measurement off and saved the Measurement Protocol secret as the Cloudflare secret `GA4_API_SECRET`; `GA4_READINESS`
+is set in wrangler.toml.
+
+## Events (all after cookie consent only)
+
+- `page_view` on eligible public pages (fixed categories; blog posts by their public URL).
+- `generate_lead` on the enquiry thank-you page (category `/enquiry/thanks`), with `lead_source` = enquiry_form,
+  property_page, blog, package_builder or chat. Never the enquiry number or any form value.
+- `purchase`, sent by the server (Measurement Protocol) when a booking is confirmed (admin-approved booking
+  confirmation, or a booking confirmed/paid): `transaction_id` (quotation/booking code), `value` (INR), `lead_source`,
+  item = property code (GS-014). Only when the guest's enquiry or quote acceptance was made with analytics consent
+  (their GA client id is stored in `lead_attribution`). One per sale (`ga_conversions`). No name, phone, email or
+  resort name is sent.
+
+In GA4, mark `generate_lead` and `purchase` as key events (Admin → Events) and register `lead_source` as an
+event-scoped custom dimension (Admin → Custom definitions).
+
+## Original activation checklist
 
 Before enabling:
 

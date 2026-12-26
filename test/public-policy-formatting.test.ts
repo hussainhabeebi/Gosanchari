@@ -87,7 +87,8 @@ describe('safe shared policy formatting', () => {
         expect(html).not.toContain('id="public-analytics"')
       }
       expect(JSON.stringify(db.prepare('SELECT * FROM content').all())).toBe(before)
-      expect(readFileSync('wrangler.toml', 'utf8')).not.toContain('GA4_READINESS')
+      // GA4 is activated only with the exact reviewed readiness value for the current property.
+      expect(readFileSync('wrangler.toml', 'utf8')).toContain('GA4_READINESS = "privacy-approved-enhanced-measurement-off:G-GKM3ZDK7XT"')
     } finally { db.close() }
   })
 })

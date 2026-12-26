@@ -14,13 +14,13 @@ function consentBus() {
   const pending: (() => void)[] = [], peers: any[] = [], channels: any[] = []
   return { pending, peers, channels, flush() { let count=0; while(pending.length) { if(++count>100) throw Error('Consent message loop'); pending.shift()!() } } }
 }
-function browser(options: { stored?: any; unavailable?: boolean; path?: string; eligible?: boolean; origin?: string; state?: any; legacy?: boolean; bus?: ReturnType<typeof consentBus>; broadcast?: boolean; writeBlocked?: boolean; channelFails?: boolean } = {}) {
+function browser(options: { stored?: any; unavailable?: boolean; path?: string; eligible?: boolean; origin?: string; state?: any; legacy?: boolean; bus?: ReturnType<typeof consentBus>; broadcast?: boolean; writeBlocked?: boolean; channelFails?: boolean; lead?: string } = {}) {
   const nodes: any = {}
   for (const name of ['panel','settings','accept','reject']) nodes[name] = { hidden: true, children: [], appendChild(node:any) { this.children.push(node) }, focus() {}, addEventListener(_event: string, fn: any) { this.click = fn } }
   const state = options.state || { raw: options.stored ? JSON.stringify({...options.stored,check:'initial'}) : null, failRead: !!options.unavailable, failWrite: !!options.unavailable, silentWrite: false, failCookie: false, cookies: new Map([['_ga','existing'],['unrelated','keep']]) }
   if (!options.state && options.stored && !options.legacy) state.cookies.set('gs_analytics_consent',options.stored.value+'.'+options.stored.at+'.initial')
   const scripts: any[] = []; const writes: any[] = []; let reloads = 0
-  const root = { dataset: { page: options.path || '/' }, querySelector(selector: string) { return nodes[selector.match(/consent-(\w+)/)![1]] } }
+  const root = { dataset: { page: options.path || '/', lead: options.lead }, querySelector(selector: string) { return nodes[selector.match(/consent-(\w+)/)![1]] } }
   const document = {
     get cookie() { return [...state.cookies].map(([k,v]:any)=>k+'='+v).join('; ') },
     set cookie(value:string) { if(state.failCookie) return; const [pair]=value.split(';'); const eq=pair.indexOf('='); const name=pair.slice(0,eq); if(value.includes('Max-Age=0')) state.cookies.delete(name); else state.cookies.set(name,pair.slice(eq+1)) },
@@ -134,8 +134,28 @@ describe('consent-first public GA4', () => {
     for (const change of [{readiness:undefined},{readiness:'true'},{readiness:'privacy-approved-enhanced-measurement-off'},{readiness:'privacy-approved-enhanced-measurement-off:G-J5JVRNNVKL'},{policy:''},{policy:'This policy is being updated. Google Analytics consent'},{policy:'A privacy policy without analytics disclosure'},{origin:'http://localhost'}]) expect(analyticsPage({...ready,...change})).toBeUndefined()
   })
   it('excludes private, sensitive, unknown, authenticated, preview and error pages even with readiness approval', () => {
-    for (const path of ['/staff','/admin','/my','/q/customer-token','/booking/token','/invoice/token','/login','/help','/enquiry','/enquiry/thanks/code','/unrecognised','/stay/person@example.com']) expect(analyticsPage({...ready,path})).toBeUndefined()
+    for (const path of ['/staff','/admin','/my','/q/customer-token','/booking/token','/invoice/token','/login','/help','/enquiry','/unrecognised','/stay/person@example.com']) expect(analyticsPage({...ready,path})).toBeUndefined()
     for (const change of [{area:'staff'},{area:'admin'},{area:'guest'},{authenticated:true},{embedded:true},{noindex:true},{status:404}]) expect(analyticsPage({...ready,...change})).toBeUndefined()
+  })
+  it('tracks the enquiry thank-you page under one fixed category, and blog posts by their public URL', () => {
+    expect(analyticsPage({...ready,path:'/enquiry/thanks/GS-ENQ-SS93SP',noindex:true})).toBe('/enquiry/thanks')
+    expect(analyticsPage({...ready,path:'/enquiry/thanks/GS-ENQ-SS93SP',policy:''})).toBeUndefined()
+    expect(analyticsPage({...ready,path:'/enquiry/thanks/a b'})).toBeUndefined()
+    expect(analyticsPage({...ready,path:'/blog/munnar-in-monsoon'})).toBe('/blog/munnar-in-monsoon')
+    expect(analyticsPage({...ready,path:'/blog'})).toBe('/blog')
+    expect(analyticsPage({...ready,path:'/plan'})).toBe('/plan')
+    expect(analyticsPage({...ready,path:'/blog/x?email=a@b.c'})).toBeUndefined()
+  })
+  it('sends one generate_lead with only the channel on the thank-you page, after consent', () => {
+    const before=browser({path:'/enquiry/thanks',lead:'blog'});expect(before.commands()).toHaveLength(0)
+    before.nodes.accept.click()
+    const events=before.commands().filter((v:any[])=>v[0]==='event')
+    expect(events.map((e:any[])=>e[1])).toEqual(['page_view','generate_lead'])
+    expect(events[1][2]).toEqual({send_to:'G-GKM3ZDK7XT',lead_source:'blog'})
+    const other=browser({path:'/search',lead:'blog'});other.nodes.accept.click()
+    expect(other.commands().filter((v:any[])=>v[0]==='event').map((e:any[])=>e[1])).toEqual(['page_view'])
+    const bad=browser({path:'/enquiry/thanks',lead:'9876543210'});bad.nodes.accept.click()
+    expect(bad.commands().filter((v:any[])=>v[0]==='event').map((e:any[])=>e[1])).toEqual(['page_view'])
   })
   it('uses only fixed public paths, never property names, slugs, form values or query input', () => {
     expect(analyticsPage({...ready,path:'/stay/existing-property'})).toBe('/stay/property')

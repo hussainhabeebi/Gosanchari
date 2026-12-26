@@ -5,9 +5,12 @@
   if (!root || window.__gsAnalytics) return;
   window.__gsAnalytics = true;
   const id = 'G-GKM3ZDK7XT';
-  const paths = ['/', '/search', '/offers', '/about', '/contact', '/policies/privacy', '/policies/terms', '/policies/cancellation', '/stay/property'];
+  const paths = ['/', '/search', '/offers', '/about', '/contact', '/policies/privacy', '/policies/terms', '/policies/cancellation', '/stay/property', '/blog', '/plan', '/enquiry/thanks'];
   const path = root.dataset.page;
-  if (location.origin !== 'https://gosanchari.com' || !paths.includes(path)) return;
+  if (location.origin !== 'https://gosanchari.com' || !(paths.includes(path) || /^\/blog\/[a-z0-9-]{1,100}$/.test(path))) return;
+  // Enquiry thank-you page: one generate_lead with a fixed channel name (never the enquiry number or form data).
+  const leads = ['enquiry_form', 'property_page', 'blog', 'package_builder', 'chat'];
+  const lead = path === '/enquiry/thanks' && leads.includes(root.dataset.lead) ? root.dataset.lead : null;
   const key = 'gs-analytics-consent-v1';
   const consentCookie = 'gs_analytics_consent';
   const panel = root.querySelector('[data-consent-panel]');
@@ -67,6 +70,7 @@
       cookie_flags: 'SameSite=Lax;Secure', cookie_expires: 15552000, cookie_update: false,
     }));
     gtag('event', 'page_view', Object.assign({ send_to: id }, safe));
+    if (lead) gtag('event', 'generate_lead', { send_to: id, lead_source: lead });
     tag = document.createElement('script');
     tag.async = true;
     tag.referrerPolicy = 'no-referrer';

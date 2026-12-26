@@ -34,6 +34,8 @@ export interface Env {
 
   /** Set only after approved privacy disclosure and GA4 Enhanced Measurement review. */
   GA4_READINESS?: string
+  /** GA4 Measurement Protocol API secret (Cloudflare secret), for server-side confirmed-booking events. */
+  GA4_API_SECRET?: string
   ENVIRONMENT: string
   SITE_URL: string
   AI_GATEWAY_ID: string

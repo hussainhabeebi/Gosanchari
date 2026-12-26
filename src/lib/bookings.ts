@@ -1,6 +1,7 @@
 // Booking lifecycle: create (with hold), pay, confirm, cancel, refund, invoice, calendar file.
 // All amounts here are rule-based and exact.
 
+import { reportConfirmedBooking } from './attribution'
 import type { Env } from '../env'
 import { all, enqueue, first, insertId, loadPricing, logActivity, notifyStaff, roomAvailability, run } from './db'
 import { fillTemplate, sendEmail } from './integrations'
@@ -187,6 +188,9 @@ async function onConfirmed(env: Env, bookingId: number) {
     bookingId,
   )
   if (!b) return
+  // GA4: one purchase per sale (a quotation's booking shares the quotation's key with its approved voucher).
+  const q = b.quotation_id ? await first<{ code: string }>(env, 'SELECT code FROM quotations WHERE id = ?', b.quotation_id) : null
+  await reportConfirmedBooking(env, { key: q ? `quote:${b.quotation_id}` : `booking:${b.id}`, transactionId: q?.code ?? b.code, value: b.total, propertyId: b.property_id, quotationId: b.quotation_id, enquiryId: b.enquiry_id })
   const s = await getSettings(env)
   if (b.coupon_code) await run(env, 'UPDATE coupons SET used_count = used_count + 1 WHERE code = ?', b.coupon_code)
   if (b.quotation_id) {

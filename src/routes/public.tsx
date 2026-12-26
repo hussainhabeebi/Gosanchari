@@ -30,6 +30,7 @@ import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhon
 import { clientIp, form, redirectMsg } from './helpers'
 import { createEnquiry } from '../lib/enquiries'
 import { homePlanDestinations } from './package-builder'
+import { channelFromReferer, enquiryChannel, gaIds, recordAttribution } from '../lib/attribution'
 import { canSeeRealNames, defaultPublicSlug, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
@@ -838,10 +839,11 @@ publicRoutes.post('/enquiry', async (c) => {
   const room = propertyId && int(f.room) ? await first<{ name: string }>(c.env, 'SELECT name FROM rooms WHERE id = ? AND property_id = ?', int(f.room), propertyId) : null
   if (str(f.offer)) message = `Offer code: ${str(f.offer, 30).toUpperCase()}${message ? '\n' + message : ''}`
   if (room) message = `Interested in: ${room.name} × ${Math.max(1, int(f.rooms, 1))}${message ? '\n' + message : ''}`
-  const { code } = await createEnquiry(c.env, {
+  const { id: enquiryId, code } = await createEnquiry(c.env, {
     userId: user && user.role === 'guest' ? user.id : null, name, phone, email, destination, propertyId, checkIn, checkOut,
     adults: Math.max(1, int(f.adults, 2)), children: Math.max(0, int(f.children)), budget: int(f.budget) || null, message, source, whatsappOptin: !!f.whatsapp_optin,
   })
+  await recordAttribution(c.env, 'enquiry', enquiryId, { ...channelFromReferer(c.req.header('referer'), source === 'chat' ? 'chat' : undefined), ga: gaIds(c) })
   setCookie(c, 'meta_conversion', 'Lead', { path: `/enquiry/thanks/${code}`, httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', maxAge: 120 })
   if (c.req.header('accept')?.includes('application/json')) return c.json({ ok: true, code })
   return c.redirect(`/enquiry/thanks/${code}`, 303)
@@ -849,7 +851,9 @@ publicRoutes.post('/enquiry', async (c) => {
 
 publicRoutes.get('/enquiry/thanks/:code', async (c) => {
   const s = await getSettings(c.env)
-  return page(c, { title: 'Enquiry sent', noindex: true }, (
+  // GA4 counts the enquiry here (generate_lead, with its channel; never the enquiry number), after cookie consent.
+  const lead = (await enquiryChannel(c.env, c.req.param('code'))) ?? undefined
+  return page(c, { title: 'Enquiry sent', noindex: true, analyticsLead: lead }, (
     <div class="wrap narrow section center">
       <div class="big-check">✓</div>
       <h1>Thank you! We've got your enquiry.</h1>
@@ -1131,6 +1135,7 @@ publicRoutes.post('/q/:token/accept', async (c) => {
   await run(c.env, 'INSERT INTO tasks (assigned_to, enquiry_id, quotation_id, guest_name, phone, reason, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)', q.staff_id, q.enquiry_id, q.id, q.guest_name, q.phone, `${q.guest_name} accepted ${q.code} — record the advance and request final Admin booking confirmation`, nowIso())
   await notifyStaff(c.env, 'quote_accepted', `${q.guest_name} ${note}. Record the advance and request final Admin booking confirmation.`)
   await logActivity(c.env, null, 'quote.accepted', 'quotation', q.id, { option: o.id, total: o.total })
+  await recordAttribution(c.env, 'quote', q.id, { channel: 'quote_link', ga: gaIds(c) })
   setCookie(c, 'meta_conversion', 'BookNow', { path: `/q/${token}`, httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', maxAge: 120 })
   return redirectMsg(c, `/q/${token}`, { ok: 'Thank you! Our team will confirm your booking shortly.' })
 })

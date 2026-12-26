@@ -16,6 +16,8 @@ export type Area = 'public' | 'guest' | 'staff' | 'admin'
 
 export interface PageOpts {
   title: string
+  /** GA4 generate_lead on this page (enquiry thank-you), with the enquiry's channel. */
+  analyticsLead?: string
   pixelNonce?: string
   metaConversion?: 'Lead' | 'BookNow'
   journey?: JourneyTheme
@@ -469,7 +471,7 @@ export const Layout: FC<LayoutProps> = (p) => {
               💬 Need Help?
             </a>
           )}
-          {p.analyticsPath && <aside id="public-analytics" data-page={p.analyticsPath} aria-label="Analytics preferences">
+          {p.analyticsPath && <aside id="public-analytics" data-page={p.analyticsPath} data-lead={p.analyticsPath === '/enquiry/thanks' ? p.analyticsLead ?? 'enquiry_form' : undefined} aria-label="Analytics preferences">
             <div class="analytics-consent" data-consent-panel role="region" aria-label="Optional analytics cookies" hidden>
               <p>Allow Google Analytics cookies to help us understand public page visits? Optional analytics stays off unless you accept. You can change your choice below.</p>
               <a href="/policies/privacy">Privacy Policy</a>

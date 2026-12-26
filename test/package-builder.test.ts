@@ -113,6 +113,8 @@ describe('/plan', () => {
       expect(e.message).toContain('Package Builder request')
       expect(e.message).toContain('Munnar day 1: Tea Museum')
       expect(f.sent.some((m) => m.type === 'enquiry_ai')).toBe(true)
+      // Attribution: Package Builder channel, GA ids only with analytics consent (none here).
+      expect(f.db.prepare("SELECT channel, ga_client_id FROM lead_attribution WHERE kind = 'enquiry' AND ref_id = ?").get(e.id)).toEqual({ channel: 'package_builder', ga_client_id: null })
       const bad = await f.app.request('http://localhost/plan/enquiry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'A', phone: '9876543210', plan: { stops: [{ name: 'Atlantis' }] } }) }, f.env)
       expect(bad.status).toBe(400)
     } finally { f.db.close() }

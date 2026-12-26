@@ -12,6 +12,9 @@ binding = "ASSETS"
 ENVIRONMENT = "production"
 # Your public address — used in WhatsApp/email links. Change to your domain or https://gosanchari.<your-subdomain>.workers.dev
 SITE_URL = "https://gosanchari.com"
+# GA4 is on: owner confirmed the privacy policy, Enhanced measurement OFF in the GA4 stream (G-GKM3ZDK7XT) and the
+# Measurement Protocol secret saved as the Cloudflare secret GA4_API_SECRET. See docs/public-analytics.md.
+GA4_READINESS = "privacy-approved-enhanced-measurement-off:G-GKM3ZDK7XT"
 AI_GATEWAY_ID = "gosanchari"
 TURNSTILE_SITE_KEY = ""
 
