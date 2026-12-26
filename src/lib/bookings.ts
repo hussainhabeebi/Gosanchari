@@ -190,7 +190,7 @@ async function onConfirmed(env: Env, bookingId: number) {
   if (!b) return
   // GA4: one purchase per sale (a quotation's booking shares the quotation's key with its approved voucher).
   const q = b.quotation_id ? await first<{ code: string }>(env, 'SELECT code FROM quotations WHERE id = ?', b.quotation_id) : null
-  await reportConfirmedBooking(env, { key: q ? `quote:${b.quotation_id}` : `booking:${b.id}`, transactionId: q?.code ?? b.code, value: b.total, propertyId: b.property_id, quotationId: b.quotation_id, enquiryId: b.enquiry_id })
+  await reportConfirmedBooking(env, { key: q ? `quote:${b.quotation_id}` : `booking:${b.id}`, transactionId: q?.code ?? b.code, value: b.total, propertyId: b.property_id, quotationId: b.quotation_id, enquiryId: b.enquiry_id, phone: b.guest_phone })
   const s = await getSettings(env)
   if (b.coupon_code) await run(env, 'UPDATE coupons SET used_count = used_count + 1 WHERE code = ?', b.coupon_code)
   if (b.quotation_id) {

@@ -150,9 +150,9 @@ confirmationRoutes.post('/admin/booking-approvals/:id/decision',requireStaff,adm
  const result=await c.env.DB.prepare("UPDATE quotation_confirmation_requests SET status=?,admin_remarks=?,payment_verified=?,availability_verified=?,decided_by=?,decided_at=? WHERE id=? AND status='pending' AND revision=? AND (?!='approved' OR NOT EXISTS(SELECT 1 FROM quotation_confirmation_requests other WHERE other.quotation_id=quotation_confirmation_requests.quotation_id AND other.status='approved'))"+sourceGuard+" RETURNING id").bind(f.decision,str(f.remarks,1000),f.decision==='approved'?1:0,f.decision==='approved'?1:0,c.get('user')!.id,nowIso(),id,int(f.revision),f.decision,...sourceBinds).first()
  if(result&&f.decision==='approved'){
   // GA4: the approved "Booking Confirmed" is the sale (booking value = the confirmed total), reported once.
-  const q=await first<{code:string;enquiry_id:number|null}>(c.env,'SELECT code,enquiry_id FROM quotations WHERE id=?',r.quotation_id)
+  const q=await first<{code:string;enquiry_id:number|null;phone:string|null}>(c.env,'SELECT code,enquiry_id,phone FROM quotations WHERE id=?',r.quotation_id)
   const opt=await first<{property_id:number}>(c.env,'SELECT property_id FROM quotation_options WHERE id=?',r.option_id)
-  await reportConfirmedBooking(c.env,{key:`quote:${r.quotation_id}`,transactionId:q?.code??r.code,value:details.total,propertyId:opt?.property_id??null,quotationId:r.quotation_id,enquiryId:q?.enquiry_id??null})
+  await reportConfirmedBooking(c.env,{key:`quote:${r.quotation_id}`,transactionId:q?.code??r.code,value:details.total,propertyId:opt?.property_id??null,quotationId:r.quotation_id,enquiryId:q?.enquiry_id??null,phone:details.guest_phone||q?.phone||null})
   // The guest gets the approved "Booking Confirmed" voucher PDF on WhatsApp straight away.
   const sent=await sendVoucherToGuest(c.env,'quote',r.id,r.code,parseJson<Details>(r.details,{} as Details))
   return redirectMsg(c,back,{ok:`Decision recorded.${sent?' The voucher PDF was sent to the guest on WhatsApp.':''} The requester can view the result in their account.`})

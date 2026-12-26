@@ -16,7 +16,7 @@ function fixture(env: Record<string, unknown> = {}) {
     const st = { bind(...v: any[]) { values = v; return st }, async all() { return { results: db.prepare(sql).all(...values) } }, async first() { return db.prepare(sql).get(...values) ?? null }, async run() { db.prepare(sql).run(...values); return {} } }
     return st
   } }
-  return { db, env: { DB, GA4_READINESS, GA4_API_SECRET: 'test-secret', ...env } as any }
+  return { db, env: { DB, KV: { async get() { return null }, async put() {} }, GA4_READINESS, GA4_API_SECRET: 'test-secret', ...env } as any }
 }
 
 const ids = async (cookie: string) => {
@@ -89,5 +89,28 @@ describe('lead attribution', () => {
     await reportConfirmedBooking(f.env, sale)
     expect(calls).toHaveLength(2)
     expect(f.db.prepare('SELECT COUNT(*) AS n FROM ga_conversions').get()).toEqual({ n: 1 })
+  })
+
+  it('sends Meta a server-side Purchase once, with hashed phone and Pixel ids, only when the token is set', async () => {
+    const calls: { url: string; body: any }[] = []
+    vi.stubGlobal('fetch', async (url: string, init: any) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response('{}', { status: 200 }) })
+    const f = fixture({ GA4_READINESS: undefined })
+    const enq = Number(f.db.prepare("INSERT INTO enquiries (code, guest_name, phone) VALUES ('GS-ENQ-M1','Ravi','+919876543210')").run().lastInsertRowid)
+    await recordAttribution(f.env, 'enquiry', enq, { channel: 'blog', meta: { fbp: 'fb.1.1700000000000.123456789', fbc: null } })
+    const sale = { key: 'quote:5', transactionId: 'GS-QT-5', value: 18000, propertyId: 7, enquiryId: enq, phone: '+91 98765 43210' }
+    await reportConfirmedBooking(f.env, sale) // no token yet
+    expect(calls).toHaveLength(0)
+    const env = { ...f.env, META_CAPI_TOKEN: 'tok', META_TEST_EVENT_CODE: 'TEST123' }
+    await reportConfirmedBooking(env, sale)
+    await reportConfirmedBooking(env, sale)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toMatch(/^https:\/\/graph\.facebook\.com\/v\d+\.0\/1373267341618684\/events\?access_token=tok$/)
+    const ev = calls[0].body.data[0]
+    expect(ev).toMatchObject({ event_name: 'Purchase', event_id: 'meta:quote:5', action_source: 'system_generated', custom_data: { currency: 'INR', value: 18000, order_id: 'GS-QT-5', content_ids: ['GS-007'], lead_source: 'blog' } })
+    expect(ev.user_data.fbp).toBe('fb.1.1700000000000.123456789')
+    // sha256("919876543210")
+    expect(ev.user_data.ph[0]).toBe('92b5072176e723878b5e06ff3ca61898e4eb74e8c46642a0f2db800b17364ab0')
+    expect(JSON.stringify(calls[0].body)).not.toMatch(/9876543210|Ravi/)
+    expect(calls[0].body.test_event_code).toBe('TEST123')
   })
 })

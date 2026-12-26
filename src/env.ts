@@ -36,6 +36,9 @@ export interface Env {
   GA4_READINESS?: string
   /** GA4 Measurement Protocol API secret (Cloudflare secret), for server-side confirmed-booking events. */
   GA4_API_SECRET?: string
+  /** Meta Conversions API access token (Cloudflare secret) for the server-side Purchase event; optional test code. */
+  META_CAPI_TOKEN?: string
+  META_TEST_EVENT_CODE?: string
   ENVIRONMENT: string
   SITE_URL: string
   AI_GATEWAY_ID: string

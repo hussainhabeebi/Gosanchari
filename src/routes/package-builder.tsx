@@ -1,7 +1,7 @@
 // Public Package Builder (/plan): destinations → resorts → cab → sightseeing → optimized itinerary → enquiry.
 // The estimate is plain code from public room rates and the cab rates in Admin → Settings. Staff send the real quote.
 
-import { gaIds, recordAttribution } from '../lib/attribution'
+import { gaIds, metaIds, recordAttribution } from '../lib/attribution'
 import { Hono } from 'hono'
 import { setCookie } from 'hono/cookie'
 import type { AppEnv } from '../env'
@@ -251,7 +251,7 @@ packageBuilderRoutes.post('/plan/enquiry', async (c) => {
     destination: s.stops[0].dest.name, propertyId: s.stops.find((x) => x.stay)?.stay?.id ?? null, checkIn: s.checkIn, checkOut: s.checkOut,
     adults: s.adults, children: s.kids, budget: s.est.total || null, message, source: 'website', whatsappOptin: body.whatsapp_optin !== false,
   })
-  await recordAttribution(c.env, 'enquiry', enquiryId, { channel: 'package_builder', ga: gaIds(c) })
+  await recordAttribution(c.env, 'enquiry', enquiryId, { channel: 'package_builder', ga: gaIds(c), meta: metaIds(c) })
   setCookie(c, 'meta_conversion', 'Lead', { path: `/enquiry/thanks/${code}`, httpOnly: true, sameSite: 'Lax', secure: new URL(c.req.url).protocol === 'https:', maxAge: 120 })
   let pay: string | null = null
   if (premium && phonepeConfigured(c.env)) {

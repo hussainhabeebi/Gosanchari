@@ -18,6 +18,15 @@ is set in wrangler.toml.
 In GA4, mark `generate_lead` and `purchase` as key events (Admin → Events) and register `lead_source` as an
 event-scoped custom dimension (Admin → Custom definitions).
 
+## Meta Pixel Purchase (Conversions API)
+
+Confirmed bookings are sent to Meta as `Purchase` from the server (same two confirmation points as the GA4
+purchase, once per sale, `event_id` = `meta:<key>`): value in INR, order id, property code, lead_source. Matching uses
+the Pixel's own `_fbp`/`_fbc` cookies captured with the enquiry and the guest's phone SHA-256 hashed (Meta's required
+format); the plain number is never sent. Needs the Cloudflare secret `META_CAPI_TOKEN` (Events Manager → Pixel →
+Settings → Conversions API → Generate access token). For testing, add the secret `META_TEST_EVENT_CODE` with the code
+shown in Events Manager → Test events, and delete it afterwards.
+
 ## Original activation checklist
 
 Before enabling:
