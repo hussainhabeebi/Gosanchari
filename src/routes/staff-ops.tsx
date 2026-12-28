@@ -25,6 +25,7 @@ import { fillTemplate, mediaUrl, sendEmail, sendWhatsApp } from '../lib/integrat
 import { getSettings } from '../lib/settings'
 import { FACILITIES, MEAL_PLANS, PROPERTY_TYPES } from '../lib/search'
 import type { BookingRow, EnquiryRow, PropertyRow, QuotationRow, QuoteOptionRow, RoomRow } from '../lib/types'
+import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../lib/csv-export'
 import { addDays, eachNight, fmtDate, fmtDateTime, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, randomToken, refCode, str, todayIST } from '../lib/util'
 import { form, pageNum, redirectMsg, type Form } from './helpers'
 import { canSeeEnquiry } from './staff'
@@ -1056,6 +1057,13 @@ export async function renderQuotes(c: Context<AppEnv>, admin: boolean) {
   if (!archived && status==='draft') { where.push("q.status IN ('draft','pending_approval','changes_requested')") }
   else if (!archived && status !== 'all') { where.push('q.status = ?'); binds.push(status) }
   if (!perms.view_all_enquiries) { where.push('q.staff_id = ?'); binds.push(u.id) }
+  if (admin && wantsCsv(c)) return csvDownload(c, 'quotations', await all(c.env,
+    `SELECT q.code AS Code, q.created_at AS Created, q.guest_name AS Guest, q.phone AS Phone, q.email AS Email,
+       (SELECT p.name FROM quotation_options o JOIN properties p ON p.id = o.property_id WHERE o.quotation_id = q.id LIMIT 1) AS Property,
+       (SELECT MIN(total) FROM quotation_options o WHERE o.quotation_id = q.id) AS 'Total from', (SELECT MAX(discount_pct) FROM quotation_options o WHERE o.quotation_id = q.id) AS 'Max discount %',
+       q.status AS Status, q.valid_till AS 'Valid till', q.view_count AS Views, q.sent_at AS Sent, s.name AS Staff
+     FROM quotations q LEFT JOIN users s ON s.id = q.staff_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY q.updated_at DESC`, ...binds))
+  const exportable = admin && await canExport(c)
   const rows = await all<QuotationRow & { total: number; property_name: string | null; staff_name: string | null; max_disc: number; archive_blocker:string|null; archived_name:string|null }>(
     c.env,
     `SELECT (SELECT reason FROM quotation_archive_eligibility a WHERE a.id=q.id) AS archive_blocker,(SELECT name FROM users WHERE id=q.archived_by) AS archived_name,q.*, ${REVIEW_STATUS_SQL} AS review_status, (SELECT MIN(total) FROM quotation_options o WHERE o.quotation_id = q.id) AS total,
@@ -1067,7 +1075,7 @@ export async function renderQuotes(c: Context<AppEnv>, admin: boolean) {
   const base = admin ? '/admin/quotes' : '/staff/quotes'
   return page(c, { title: admin ? 'All quotations' : adminMyQuotes ? 'My Quotations' : 'Quotations', area: admin ? 'admin' : 'staff', active: admin ? 'all-quotes' : 'quotes' }, (
     <div class="stack-lg">
-      <div class="row-between"><h1>{admin ? 'All quotations' : adminMyQuotes ? 'My Quotations' : 'Quotations'}</h1><a class={admin || adminMyQuotes ? 'btn' : 'btn btn-sm'} href="/staff/quotes/new">{admin ? '+ Add New Quote' : adminMyQuotes ? '+ Create New Quote' : '+ New quotation'}</a></div>
+      <div class="row-between"><h1>{admin ? 'All quotations' : adminMyQuotes ? 'My Quotations' : 'Quotations'}</h1><div class="row">{exportable && <ExportButton href={exportHref(c)} />}<a class={admin || adminMyQuotes ? 'btn' : 'btn btn-sm'} href="/staff/quotes/new">{admin ? '+ Add New Quote' : adminMyQuotes ? '+ Create New Quote' : '+ New quotation'}</a></div></div>
       {u.role==='admin'&&<div class="row wrap-row"><a class={archived?'btn btn-outline':'btn'} href={base}>Active</a><a class={archived?'btn':'btn btn-outline'} href={`${base}?archive=archived`}>Archived</a></div>}
       {!archived&&<Tabs base={base} param="status" active={status} items={quotationTabs} />}
       {admin && <p class="small muted">Quotations can be issued directly. <a href="/admin/booking-approvals">Booking Approvals</a> is the final payment and availability verification stage.</p>}

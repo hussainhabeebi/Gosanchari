@@ -14,6 +14,7 @@ import { fillTemplate, mediaUrl, sendWhatsApp } from '../lib/integrations'
 import { getSettings } from '../lib/settings'
 import type { Permissions } from '../lib/permissions'
 import type { EnquiryRow, MessageRow, QuotationRow } from '../lib/types'
+import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../lib/csv-export'
 import { fmtDate, fmtDateTime, int, isDate, money, normalizePhone, nowIso, parseJson, refCode, str, timeAgo, todayIST } from '../lib/util'
 import { form, pageNum, redirectMsg } from './helpers'
 import { destinations } from '../lib/properties'
@@ -140,6 +141,12 @@ export async function renderInbox(c: Context<AppEnv>, opts: { admin: boolean }) 
   if (staffId) { where.push('e.assigned_to = ?'); binds.push(staffId) }
   if (!perms.view_all_enquiries) { where.push('(e.assigned_to = ? OR e.assigned_to IS NULL)'); binds.push(u.id) }
   if (q) { where.push('(e.guest_name LIKE ? OR e.phone LIKE ? OR e.code LIKE ?)'); binds.push(`%${q}%`, `%${q}%`, `%${q}%`) }
+  if (opts.admin && wantsCsv(c)) return csvDownload(c, 'enquiries', await all(c.env,
+    `SELECT e.code AS Code, e.created_at AS Received, e.guest_name AS Guest, e.phone AS Phone, e.email AS Email, e.destination AS Destination, e.check_in AS 'Check-in', e.check_out AS 'Check-out',
+       e.adults AS Adults, e.children AS Children, e.budget AS Budget, e.source AS Source, e.status AS Status, e.lost_reason AS 'Lost reason', s.name AS 'Assigned to',
+       CASE WHEN e.urgent THEN 'Yes' ELSE '' END AS Urgent, e.waiting_on AS 'Waiting on', e.message AS Message
+     FROM enquiries e LEFT JOIN users s ON s.id = e.assigned_to ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.id DESC`, ...binds))
+  const exportable = opts.admin && await canExport(c)
   const rows = await all<EnquiryRow & { staff_name: string | null; accepted: number }>(
     c.env,
     `SELECT e.*, s.name AS staff_name, (SELECT COUNT(*) FROM quotations qq WHERE qq.enquiry_id = e.id AND qq.status = 'accepted') AS accepted
@@ -167,7 +174,7 @@ export async function renderInbox(c: Context<AppEnv>, opts: { admin: boolean }) 
 
   return page(c, { title: opts.admin ? 'All enquiries' : 'Enquiry inbox', area: opts.admin ? 'admin' : 'staff', active: opts.admin ? 'all-enquiries' : 'inbox' }, (
     <div class="stack-lg">
-      <div class="row-between"><h1>{opts.admin ? 'All enquiries' : 'Enquiries'}</h1><a class="btn btn-sm" href="/staff/enquiries/new">+ New enquiry</a></div>
+      <div class="row-between"><h1>{opts.admin ? 'All enquiries' : 'Enquiries'}</h1><div class="row">{exportable && <ExportButton href={exportHref(c)} />}<a class="btn btn-sm" href="/staff/enquiries/new">+ New enquiry</a></div></div>
       {insight && <AiNote label={`Lost reasons (${insight.period})`}>{insight.body}</AiNote>}
       {opts.admin && (
         <div class="grid grid-2">

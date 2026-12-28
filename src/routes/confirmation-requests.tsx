@@ -10,6 +10,7 @@ import { roomLines, roomNames, roomsLabel } from '../lib/quote-rooms'
 import { voucherHtml, type VoucherData } from '../lib/vouchers'
 import { sendVoucherToGuest } from '../lib/journey'
 import { FACILITIES, MEAL_PLANS } from '../lib/search'
+import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../lib/csv-export'
 import { fmtDate, int, isDate, money, nightsBetween, nowIso, parseJson, randomToken, refCode, str } from '../lib/util'
 import { page } from '../views/layout'
 import { Field } from '../views/components'
@@ -91,8 +92,13 @@ confirmationRoutes.post('/staff/quotes/:id/confirmation', requirePerm('manage_qu
   }catch(e){return redirectMsg(c,back,{err:e instanceof Error?e.message:'Could not submit request.'})}
 })
 async function list(c:Context<AppEnv>, admin:boolean){
+ if(admin&&wantsCsv(c)){
+  const all_=await all<RequestRow&{requester:string|null}>(c.env,'SELECT r.*,u.name AS requester FROM quotation_confirmation_requests r LEFT JOIN users u ON u.id=r.requested_by ORDER BY r.id DESC')
+  return csvDownload(c,'booking-approvals',all_.map(r=>{const d=parseJson<Details>(r.details,{} as Details);return {Request:r.code,Quotation:d.quote_code??'',Guest:d.guest_name??'',Resort:d.resort_name??'',Location:d.location??'','Check-in':d.check_in??'','Check-out':d.check_out??'',Total:d.total??'','Advance reported':d.paid??'',Status:r.status,'Requested by':r.requester??'',Requested:r.created_at,Decided:r.decided_at??'','Admin remarks':r.admin_remarks??''}}))
+ }
+ const exportable=admin&&await canExport(c)
  const rows=await all<RequestRow>(c.env,`SELECT * FROM quotation_confirmation_requests ${admin?'':'WHERE requested_by=?'} ORDER BY id DESC LIMIT 200`,...(admin?[]:[c.get('user')!.id]))
- return page(c,{title:admin?'Booking Approvals':'My confirmation requests',area:admin?'admin':'staff',active:admin?'booking-approvals':'confirmation-requests'},<div class="stack"><h1>{admin?'Booking Approvals':'My confirmation requests'}</h1>
+ return page(c,{title:admin?'Booking Approvals':'My confirmation requests',area:admin?'admin':'staff',active:admin?'booking-approvals':'confirmation-requests'},<div class="stack"><div class="row-between wrap-row"><h1>{admin?'Booking Approvals':'My confirmation requests'}</h1>{exportable&&<ExportButton href={exportHref(c)}/>}</div>
  {admin&&<a href="/admin/vouchers">Existing booking-based voucher approvals</a>}
  {rows.length===0&&<p>No requests yet.</p>}{rows.map(r=>{const d=parseJson<Details>(r.details,{} as Details);return <section class="card"><strong>{r.code} · {r.status.toUpperCase()}</strong><p>{d.guest_name} · {d.resort_name} · {money(d.total)} · Advance reported {money(d.paid)}</p>{r.admin_remarks&&<p>Admin remarks: {r.admin_remarks}</p>}<a class="btn btn-outline" href={`/staff/confirmation-requests/${r.id}`}>Review / history{r.status==='approved'?' / Download PDF':''}</a></section>})}</div>)
 }

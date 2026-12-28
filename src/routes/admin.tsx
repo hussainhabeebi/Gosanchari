@@ -1,4 +1,5 @@
 import { savePrivacy } from './admin-properties'
+import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../lib/csv-export'
 import { canSeeRealNames, defaultPublicName, idFromPropertyCode, nameMatchSql, propertyCode } from '../lib/privacy'
 // Admin pages 31–40: dashboard, properties, rates, offers, all enquiries/quotes/bookings, payments, guests.
 
@@ -124,10 +125,16 @@ adminRoutes.get('/admin/properties', requirePerm('manage_properties'), async (c)
      FROM properties p WHERE 1=1 ${q ? `AND (${nameMatchSql(canSeeRealNames(c.get('user')))}${codeId ? ' OR p.id = ?' : ''})` : ''} ${status ? 'AND p.status = ?' : ''} ${dest ? 'AND p.destination = ?' : ''} ORDER BY ${codeId ? 'p.id = ? DESC, ' : ''}p.destination, p.name`,
     monthStart, ...(q ? [`%${q}%`] : []), ...(codeId ? [codeId] : []), ...(status ? [status] : []), ...(dest ? [dest] : []), ...(codeId ? [codeId] : []),
   )
+  if (wantsCsv(c)) return csvDownload(c, 'properties', rows.map((p) => ({
+    Code: propertyCode(p.id), Property: p.name, 'Public name': p.public_name ?? '', Destination: p.destination, Type: p.type, Status: p.status,
+    'Star category': p.star_category ?? '', Rating: p.rating_avg ? Number(p.rating_avg).toFixed(1) : '', Reviews: p.rating_count ?? 0, 'Bookings this month': p.bookings,
+    Partner: p.is_partner ? 'Yes' : 'No', Updated: p.updated_at,
+  })))
+  const exportable = await canExport(c)
   const dests = await destinations(c.env)
   return page(c, { title: 'Properties', area: 'admin', active: 'properties' }, (
     <div class="stack-lg">
-      <div class="row-between"><h1>Properties</h1><a class="btn btn-go" href="/admin/properties/new">+ Add New Property</a></div>
+      <div class="row-between"><h1>Properties</h1><div class="row">{exportable && <ExportButton href={exportHref(c)} />}<a class="btn btn-go" href="/admin/properties/new">+ Add New Property</a></div></div>
       <form method="get" class="row filters-inline wrap-row">
         <input name="q" value={q} placeholder="Search name, alias or code (GS-014)" aria-label="Search by name, alias or property code" />
         <Select name="status" value={status} options={[['', 'Any status'], ['live', 'Live'], ['hidden', 'Disabled'], ['draft', 'Draft']]} />
@@ -430,9 +437,21 @@ adminRoutes.get('/admin/offers', requirePerm('manage_offers'), async (c) => {
      FROM coupons c ORDER BY c.active DESC, c.valid_to DESC`,
   )
   const props = await all<{ id: number; name: string }>(c.env, 'SELECT id, name FROM properties ORDER BY name')
+  if (wantsCsv(c)) {
+    const names = new Map(props.map((p) => [p.id, p.name]))
+    return csvDownload(c, 'offers', rows.map((o) => {
+      const ids = parseJson<number[] | null>(o.property_ids, null)
+      return {
+        Code: o.code, Offer: o.title, Discount: o.discount_type === 'pct' ? `${o.discount_value}%` : o.discount_value, 'Max discount': o.max_discount ?? '', 'Min amount': o.min_amount,
+        'Valid from': o.valid_from, 'Valid to': o.valid_to, 'Applies to': ids?.length ? ids.map((i) => names.get(i) ?? propertyCode(i)).join('; ') : 'All properties',
+        Used: o.used_count, 'Usage limit': o.usage_limit ?? '', Revenue: o.revenue, 'Discount given': o.discount_given, Active: o.active ? 'Yes' : 'No', Public: o.public ? 'Yes' : 'No',
+      }
+    }))
+  }
+  const exportable = await canExport(c)
   return page(c, { title: 'Offers & coupons', area: 'admin', active: 'offers' }, (
     <div class="stack-lg">
-      <h1>Offers and coupons</h1>
+      <div class="row-between wrap-row"><h1>Offers and coupons</h1>{exportable && <ExportButton href={exportHref(c)} />}</div>
       <Table head={['Code', 'Offer', 'Valid', 'Applies to', 'Used', 'Revenue', 'Discount given', '']}>
         {rows.map((o) => {
           const ids = parseJson<number[] | null>(o.property_ids, null)
@@ -552,6 +571,17 @@ adminRoutes.get('/admin/payments', requirePerm('manage_payments'), async (c) => 
   const tab = c.req.query('tab') ?? 'refunds'
   const pg = pageNum(c)
   const statusMap: Record<string, string> = { received: 'paid', refunded: 'refunded' }
+  if (wantsCsv(c)) {
+    if (tab in statusMap) return csvDownload(c, `payments-${tab}`, await all(c.env,
+      "SELECT b.code AS Booking, b.guest_name AS Guest, p.amount AS Amount, p.status AS Status, p.gateway AS Method, p.gateway_payment_id AS Reference, p.failure_reason AS Note, p.created_at AS Date FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE p.status = ? ORDER BY p.id DESC", statusMap[tab]))
+    if (tab === 'due') return csvDownload(c, 'payments-balance-due', await all(c.env,
+      "SELECT code AS Booking, guest_name AS Guest, guest_phone AS Phone, check_in AS 'Check-in', total AS Total, amount_paid AS Paid, total - amount_paid AS Balance FROM bookings WHERE status IN ('confirmed','checked_in','completed') AND amount_paid < total ORDER BY check_in"))
+    if (tab === 'payouts') return csvDownload(c, 'owner-payouts', await all(c.env,
+      "SELECT p.name AS Property, b.code AS Booking, po.amount AS Amount, po.status AS Status, po.reference AS Reference, po.created_at AS Date FROM payouts po JOIN properties p ON p.id = po.property_id LEFT JOIN bookings b ON b.id = po.booking_id ORDER BY po.id DESC"))
+    return csvDownload(c, 'refunds', await all(c.env,
+      "SELECT b.code AS Booking, b.guest_name AS Guest, r.amount AS Amount, r.reason AS Reason, r.status AS Status, u.name AS 'Requested by', r.created_at AS Date FROM refunds r JOIN bookings b ON b.id = r.booking_id LEFT JOIN users u ON u.id = r.requested_by ORDER BY r.id DESC"))
+  }
+  const exportable = tab !== 'match' && await canExport(c)
   const due = tab === 'due'
     ? await all<{ id: number; code: string; guest_name: string; guest_phone: string; check_in: string; total: number; amount_paid: number }>(c.env, "SELECT id, code, guest_name, guest_phone, check_in, total, amount_paid FROM bookings WHERE status IN ('confirmed','checked_in','completed') AND amount_paid < total ORDER BY check_in LIMIT 200")
     : []
@@ -582,7 +612,7 @@ adminRoutes.get('/admin/payments', requirePerm('manage_payments'), async (c) => 
   ])
   return page(c, { title: 'Payments & refunds', area: 'admin', active: 'payments' }, (
     <div class="stack-lg">
-      <h1>Payments and refunds</h1>
+      <div class="row-between wrap-row"><h1>Payments and refunds</h1>{exportable && <ExportButton href={exportHref(c)} />}</div>
       <div class="stats">
         <Stat label="Received (all time)" value={moneyShort(totals?.received ?? 0)} />
         <Stat label="Balance pending" value={moneyShort(totals?.pending ?? 0)} />

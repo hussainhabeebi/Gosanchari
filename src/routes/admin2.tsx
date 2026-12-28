@@ -15,6 +15,7 @@ import { mediaUrl, resendKey, setResendKey, testResendKey, whatsappConfigured } 
 import type { TaxSlab } from '../lib/pricing'
 import { cabLines, parseCabLines } from '../lib/package-builder'
 import type { ReviewRow } from '../lib/types'
+import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../lib/csv-export'
 import { addDays, fmtDate, fmtDateTime, int, isDate, money, normalizePhone, parseJson, randomToken, slugify, str, toCsv, todayIST } from '../lib/util'
 import { form, pageNum, redirectMsg } from './helpers'
 import { clearDestinationsCache, destinations } from '../lib/properties'
@@ -43,9 +44,14 @@ admin2Routes.get('/admin/staff', requirePerm('manage_staff'), async (c) => {
   const editable: Role[] = ['manager', 'sales', 'accounts']
   const keys = Object.keys(PERMISSION_LABELS) as PermissionKey[]
   const effective = (r: Role) => ({ ...DEFAULT_PERMISSIONS[r], ...(s.role_permissions[r] ?? {}) }) as Permissions
+  if (wantsCsv(c)) return csvDownload(c, 'staff', staff.map((u) => ({
+    Name: u.name, Phone: u.phone ?? '', Email: u.email ?? '', Role: ROLE_LABELS[u.role] ?? u.role,
+    Destinations: dests.filter((d) => d.user_id === u.id).map((d) => d.destination).join('; '), Status: u.active ? 'Active' : 'Disabled', Added: u.created_at,
+  })))
+  const exportable = await canExport(c)
   return page(c, { title: 'Staff & roles', area: 'admin', active: 'staff' }, (
     <div class="stack-lg">
-      <h1>Staff and roles</h1>
+      <div class="row-between wrap-row"><h1>Staff and roles</h1>{exportable && <ExportButton href={exportHref(c)} />}</div>
       <Table head={['Name', 'Phone / email', 'Role', 'Destinations', 'Status', '']}>
         {staff.map((u) => (
           <tr class={u.active ? '' : 'muted'}>
@@ -376,6 +382,10 @@ admin2Routes.get('/admin/ask', requirePerm('ask_ai'), async (c) => {
 admin2Routes.get('/admin/reviews', requirePerm('manage_reviews'), async (c) => {
   const status = c.req.query('status') ?? 'pending'
   const pg = pageNum(c)
+  if (wantsCsv(c)) return csvDownload(c, 'reviews', await all(c.env,
+    `SELECT r.created_at AS Date, p.name AS Property, r.guest_name AS Guest, r.rating AS Rating, r.body AS Review, r.status AS Status, CASE WHEN r.flagged THEN 'Yes' ELSE '' END AS Flagged, r.reply AS Reply
+     FROM reviews r JOIN properties p ON p.id = r.property_id ${status === 'all' ? '' : 'WHERE r.status = ?'} ORDER BY r.id DESC`, ...(status === 'all' ? [] : [status])))
+  const exportable = await canExport(c)
   const rows = await all<ReviewRow & { property_name: string; slug: string }>(
     c.env,
     `SELECT r.*, p.name AS property_name, p.slug FROM reviews r JOIN properties p ON p.id = r.property_id ${status === 'all' ? '' : 'WHERE r.status = ?'} ORDER BY r.flagged DESC, r.id DESC LIMIT 31 OFFSET ?`,
@@ -384,7 +394,7 @@ admin2Routes.get('/admin/reviews', requirePerm('manage_reviews'), async (c) => {
   const problems = await all<{ body: string; period: string; property_id: number | null }>(c.env, "SELECT body, period, property_id FROM insights WHERE kind = 'review_problems' ORDER BY id DESC LIMIT 5")
   return page(c, { title: 'Reviews', area: 'admin', active: 'reviews' }, (
     <div class="stack-lg">
-      <div class="row-between wrap-row"><h1>Reviews</h1><a class="btn btn-outline" href="/staff/review-links">Generate Review Link</a></div>
+      <div class="row-between wrap-row"><h1>Reviews</h1><div class="row">{exportable && <ExportButton href={exportHref(c)} />}<a class="btn btn-outline" href="/staff/review-links">Generate Review Link</a></div></div>
       {problems.map((p) => <AiNote label={`Problem alert (${p.period})`}>{p.body}</AiNote>)}
       <nav class="tabs">{[['pending', 'Waiting'], ['approved', 'Live'], ['hidden', 'Hidden'], ['all', 'All']].map(([k, l]) => <a href={`/admin/reviews?status=${k}`} class={status === k ? 'active' : ''}>{l}</a>)}</nav>
       {rows.length === 0 && <Empty>No reviews here.</Empty>}
@@ -825,6 +835,10 @@ admin2Routes.get('/admin/activity', requirePerm('view_activity'), async (c) => {
   if (userId) { where.push('a.user_id = ?'); binds.push(userId) }
   if (action) { where.push('a.action LIKE ?'); binds.push(`${action}%`) }
   if (date) { where.push('a.created_at >= ? AND a.created_at < ?'); binds.push(new Date(Date.parse(date + 'T00:00:00+05:30')).toISOString(), new Date(Date.parse(date + 'T00:00:00+05:30') + 86400000).toISOString()) }
+  if (wantsCsv(c)) return csvDownload(c, 'activity-log', (await all<{ action: string; entity: string; entity_id: string | null; details: string; created_at: string; name: string | null; role: string | null }>(c.env,
+    `SELECT a.*, u.name, u.role FROM activity_log a LEFT JOIN users u ON u.id = a.user_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.id DESC LIMIT 20000`, ...binds))
+    .map((a) => ({ When: a.created_at, Who: a.name ?? 'System', Role: a.role ?? '', What: a.action, Item: a.entity, 'Item ID': a.entity_id ?? '', Details: showNet ? a.details : a.details.replace(/"(net|net_rate|cost|margin)[a-z_]*":\s*[^,}]+,?/gi, '') })))
+  const exportable = await canExport(c)
   const rows = await all<{ id: number; action: string; entity: string; entity_id: string | null; details: string; created_at: string; name: string | null; role: string | null }>(
     c.env,
     `SELECT a.*, u.name, u.role FROM activity_log a LEFT JOIN users u ON u.id = a.user_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.id DESC LIMIT 101 OFFSET ?`,
@@ -839,7 +853,7 @@ admin2Routes.get('/admin/activity', requirePerm('view_activity'), async (c) => {
   }
   return page(c, { title: 'Activity log', area: 'admin', active: 'activity' }, (
     <div class="stack-lg">
-      <h1>Activity log</h1>
+      <div class="row-between wrap-row"><h1>Activity log</h1>{exportable && <ExportButton href={exportHref(c)} />}</div>
       <form method="get" class="row filters-inline wrap-row">
         <Select name="user" value={userId || ''} options={[['', 'Anyone'], ...staff.map((s) => [s.id, s.name] as [number, string])]} />
         <Select name="action" value={action} options={[['', 'Any action'], ['price', 'Price changes'], ['quote.discount', 'Discounts'], ['booking.cancel', 'Cancellations'], ['refund', 'Refunds'], ['photo.deleted', 'Deletions'], ['settings', 'Settings'], ['permissions', 'Permissions'], ['export', 'Exports'], ['login', 'Logins']]} />

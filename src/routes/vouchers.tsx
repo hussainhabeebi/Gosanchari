@@ -12,6 +12,7 @@ import { voucherData, voucherHtml, type VoucherData } from '../lib/vouchers'
 import { voucherPdf } from '../lib/voucher-pdf'
 import { sendVoucherToGuest, voucherFileName } from '../lib/journey'
 import { getSettings } from '../lib/settings'
+import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../lib/csv-export'
 import { fmtDate, fmtDateTime, int, money, nowIso, parseJson, refCode, str } from '../lib/util'
 import { form, redirectMsg } from './helpers'
 
@@ -101,10 +102,15 @@ const VoucherTable = ({ rows, admin }: { rows: ListRow[]; admin?: boolean }) => 
 // ---------- Admin: approvals ----------
 voucherRoutes.get('/admin/vouchers', requirePerm('approve_vouchers'), async (c) => {
   const tab = ['pending', 'approved', 'rejected'].includes(c.req.query('status') ?? '') ? c.req.query('status')! : 'pending'
+  if (wantsCsv(c)) return csvDownload(c, `vouchers-${tab}`, (await all<ListRow>(c.env, `${LIST_SQL} WHERE v.status = ? ORDER BY v.id DESC`, tab)).map((v) => ({
+    Booking: v.booking_code, Guest: v.guest_name, Property: v.property_name, 'Check-in': v.check_in, 'Check-out': v.check_out, Total: v.total, Paid: v.amount_paid,
+    Status: v.status, 'Requested by': v.requester ?? '', 'Decided by': v.decider ?? '', Requested: v.created_at,
+  })))
+  const exportable = await canExport(c)
   const rows = await all<ListRow>(c.env, `${LIST_SQL} WHERE v.status = ? ORDER BY v.id ${tab === 'pending' ? 'ASC' : 'DESC'} LIMIT 200`, tab)
   return page(c, { title: 'Voucher approvals', area: 'admin', active: 'voucher-approvals' }, (
     <div class="stack-lg">
-      <h1>Booking voucher approvals</h1>
+      <div class="row-between wrap-row"><h1>Booking voucher approvals</h1>{exportable && <ExportButton href={exportHref(c)} />}</div>
       <Tabs base="/admin/vouchers" param="status" active={tab} items={[['pending', 'Waiting for approval'], ['approved', 'Approved'], ['rejected', 'Sent back']]} />
       {tab === 'pending'
         ? rows.map((v) => (
