@@ -124,7 +124,10 @@ const COMMON = new Set(['nature', 'valley', 'green', 'hills', 'hill', 'view', 'v
  *  Generic stay words and destination names are dropped from the ends; a single ordinary word ("The Feel") is never used. */
 export function nameCores(name: string, destinations: Set<string>): string[] {
   const words = name.replace(/[&|,()\-–—]+/g, ' ').split(/\s+/).filter(Boolean)
-  const drop = (w: string) => GENERIC.has(w.toLowerCase()) || destinations.has(w.toLowerCase())
+  // Destinations may be written "Kakkadampoyil,Kozhikode": each word counts as a place name.
+  // In URLs the same place is run together ("kakkadampoyilkozhikode").
+  const places = new Set([...destinations].flatMap((d) => [...d.split(/[^\p{L}\p{N}]+/u), d.replace(/[^\p{L}\p{N}]+/gu, '')]).filter(Boolean).map((w) => w.toLowerCase()))
+  const drop = (w: string) => GENERIC.has(w.toLowerCase()) || destinations.has(w.toLowerCase()) || places.has(w.toLowerCase())
   let a = 0, b = words.length
   while (a < b && drop(words[a])) a++
   while (b > a && drop(words[b - 1])) b--
@@ -166,6 +169,10 @@ export function buildMasker(rows: PrivacyRow[], destinations: string[] = []): Ma
       add(r.name, alias)
       // Short forms written in descriptions/FAQs/SEO titles ("Goldenrocks" for "Goldenrocks Resort & Spa").
       for (const core of nameCores(r.name, dest)) add(core, alias)
+      // The internal URL keeps the name the resort was first added with ("forestscape-resort-munnar"), which older
+      // descriptions, FAQs and review replies may still use after the name was edited.
+      const original = r.slug.replace(/-\d+$/, '').split('-').filter(Boolean).join(' ')
+      for (const core of nameCores(original, dest)) add(core, alias)
       if (alias.length >= 4) unmaskMap.set(alias.toLowerCase(), r.name)
     }
     for (const t of (r.hide_terms ?? '').split(/\r?\n|,/)) add(t, alias)

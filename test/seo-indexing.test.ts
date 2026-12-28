@@ -150,4 +150,10 @@ describe('Old stay addresses (Search Console 404s)', () => {
     const res = await f.app.request('http://localhost/stay/tea-hill-stay', { redirect: 'manual' }, f.env)
     expect(res.headers.get('location')).toBe('/stay/tea-hill-retreat')
   })
+
+  it('also hides the name a resort was first added with (kept in its internal URL)', () => {
+    const m = buildMasker([{ id: 146, name: 'Golden Rock Retreat', slug: 'goldenrocks-resort-kakkadampoyilkozhikode', destination: 'Kakkadampoyil,Kozhikode', type: 'resort', stay_type: null, public_name: 'Kakkadampoyil Resort GS-146', public_slug: 'kakkadampoyil-resort-gs146', hide_terms: '' } as any], ['Kakkadampoyil,Kozhikode'])
+    expect(m.mask('Where is Goldenrocks located?')).toBe('Where is Kakkadampoyil Resort GS-146 located?')
+    expect(nameCores('Goldenrocks Resort Kakkadampoyil', new Set(['kakkadampoyil,kozhikode']))).toEqual(['Goldenrocks'])
+  })
 })
