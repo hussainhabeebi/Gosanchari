@@ -4,7 +4,7 @@ import { COVER_PHOTO_SQL, dining as readDining, POLICY_FIELDS, policies as readP
 import type { Env } from '../env'
 import { idFromPropertyCode } from './privacy'
 import { aiEmbed, aiEnabled, aiJson } from './ai'
-import { all, first, loadPricing, placeholders, roomAvailability, run } from './db'
+import { all, first, ID_LIST, loadPricing, placeholders, roomAvailability, run } from './db'
 import { calculatePrice, seasonAppliesOn, staffRateForStay, roomsNeeded, type SeasonRate } from './pricing'
 import { FACILITIES, MEAL_PLANS, mergeFilters, parseQueryRules, sanitizeFilters, type SearchFilters } from './search'
 import { getContent, getSettings } from './settings'
@@ -42,7 +42,7 @@ export async function clearDestinationsCache(env: Env) {
 
 export async function cardsByIds(env: Env, ids: number[]): Promise<PropertyCard[]> {
   if (!ids.length) return []
-  const rows = await all<PropertyCard>(env, `${CARD_SQL} WHERE p.status = 'live' AND p.id IN (${placeholders(ids.length)})`, ...ids)
+  const rows = await all<PropertyCard>(env, `${CARD_SQL} WHERE p.status = 'live' AND p.id IN (${ID_LIST})`, JSON.stringify(ids))
   const byId = new Map(rows.map((r) => [r.id, r]))
   return ids.map((id) => byId.get(id)).filter((r): r is PropertyCard => !!r)
 }
@@ -149,10 +149,11 @@ export async function searchProperties(env: Env, f: SearchFilters, limit = 60, s
 
 async function withStayPrices(env: Env, cards: PropertyCard[], f: SearchFilters, staffRates = false): Promise<PropertyCard[]> {
   const ids = cards.map((c) => c.id)
-  const ph = placeholders(ids.length)
+  const ph = ID_LIST // one bound value however many ids (D1 allows 100 per query)
+  const idj = JSON.stringify(ids)
   const [rooms, seasons, avail] = await Promise.all([
-    all<RoomRow & { weekend_nights: string; rate_meal_plan: string | null }>(env, `SELECT r.*, p.weekend_nights, p.rate_meal_plan FROM rooms r JOIN properties p ON p.id = r.property_id WHERE r.active = 1 AND r.property_id IN (${ph})`, ...ids),
-    all<SeasonRate>(env, `SELECT property_id, room_id, name, start_date, end_date, rate, pct_adjust, min_nights, kind, staff_rate, net_rate, weekend_rate, staff_weekend_rate, net_weekend_rate, supplement, net_supplement, meal_plan, source, applicable_weekdays FROM season_rates WHERE (property_id IN (${ph}) OR property_id IS NULL) AND end_date >= ? AND start_date < ?`, ...ids, f.checkIn!, f.checkOut!),
+    all<RoomRow & { weekend_nights: string; rate_meal_plan: string | null }>(env, `SELECT r.*, p.weekend_nights, p.rate_meal_plan FROM rooms r JOIN properties p ON p.id = r.property_id WHERE r.active = 1 AND r.property_id IN (${ph})`, idj),
+    all<SeasonRate>(env, `SELECT property_id, room_id, name, start_date, end_date, rate, pct_adjust, min_nights, kind, staff_rate, net_rate, weekend_rate, staff_weekend_rate, net_weekend_rate, supplement, net_supplement, meal_plan, source, applicable_weekdays FROM season_rates WHERE (property_id IN (${ph}) OR property_id IS NULL) AND end_date >= ? AND start_date < ?`, idj, f.checkIn!, f.checkOut!),
     roomAvailability(env, ids, f.checkIn!, f.checkOut!),
   ])
   const nights = nightsBetween(f.checkIn!, f.checkOut!)

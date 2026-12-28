@@ -5,7 +5,7 @@
 
 import type { Env } from '../env'
 import { addons as readAddons, ADDON_PER, COVER_ORDER, dining as readDining, policies as readPolicies, ROOM_AMENITIES, stayType, stayTypeLabel, THEMES } from './catalog'
-import { all, first, placeholders, run } from './db'
+import { all, first, ID_LIST, run } from './db'
 import { mediaUrl } from './integrations'
 import { FACILITIES, MEAL_PLANS } from './search'
 import type { NearbyPlace, PhotoRow, PropertyRow, RoomRow } from './types'
@@ -100,12 +100,13 @@ const labelled = (keys: string[], labels: Record<string, string>) => keys.map((k
 /** Full shareable details for the given live properties, in the order asked. */
 export async function sharedProperties(env: Env, ids: number[]): Promise<SharedProperty[]> {
   if (!ids.length) return []
-  const ph = placeholders(ids.length)
+  const ph = ID_LIST // one bound value however many ids (D1 allows 100 per query)
+  const idj = JSON.stringify(ids)
   const [props, rooms, photos, seasons] = await Promise.all([
-    all<PropertyRow>(env, `SELECT * FROM properties WHERE status = 'live' AND id IN (${ph})`, ...ids),
-    all<RoomRow>(env, `SELECT * FROM rooms WHERE active = 1 AND property_id IN (${ph}) ORDER BY base_rate, id`, ...ids),
-    all<PhotoRow>(env, `SELECT * FROM property_photos WHERE property_id IN (${ph}) ORDER BY sort, id`, ...ids),
-    all<SeasonRow>(env, `SELECT property_id, room_id, name, kind, start_date, end_date, rate, weekend_rate, pct_adjust, supplement, meal_plan, min_nights FROM season_rates WHERE property_id IN (${ph}) AND end_date >= ? ORDER BY start_date`, ...ids, todayIST()),
+    all<PropertyRow>(env, `SELECT * FROM properties WHERE status = 'live' AND id IN (${ph})`, idj),
+    all<RoomRow>(env, `SELECT * FROM rooms WHERE active = 1 AND property_id IN (${ph}) ORDER BY base_rate, id`, idj),
+    all<PhotoRow>(env, `SELECT * FROM property_photos WHERE property_id IN (${ph}) ORDER BY sort, id`, idj),
+    all<SeasonRow>(env, `SELECT property_id, room_id, name, kind, start_date, end_date, rate, weekend_rate, pct_adjust, supplement, meal_plan, min_nights FROM season_rates WHERE property_id IN (${ph}) AND end_date >= ? ORDER BY start_date`, idj, todayIST()),
   ])
   const byId = new Map(props.map((p) => [p.id, p]))
   return ids.map((id) => byId.get(id)).filter((p): p is PropertyRow => !!p).map((p) => {

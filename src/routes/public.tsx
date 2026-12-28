@@ -408,8 +408,14 @@ function publicSeoTitle(p: PropertyRow): string {
 async function findStay(env: AppEnv['Bindings'], slug: string): Promise<PropertyRow | null> {
   const p = await first<PropertyRow>(env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', slug)
   if (p) return p
+  // An old address: an earlier public URL, or one the admin listed under "Old web addresses".
+  const moved = await first<PropertyRow>(env, 'SELECT p.* FROM stay_redirects r JOIN properties p ON p.id = r.property_id WHERE r.old_slug = ?', slug.toLowerCase()).catch(() => null)
+  if (moved) return moved
+  // The default "-gs<id>" address always reaches the stay (it redirects to the saved public URL when there is one).
   const id = idFromDefaultSlug(slug)
-  return id ? first<PropertyRow>(env, "SELECT * FROM properties WHERE id = ? AND COALESCE(public_slug, '') = ''", id) : null
+  if (!id) return null
+  // Any "...-gs<id>" (also an older default after the destination or type changed) moves to the current URL.
+  return first<PropertyRow>(env, 'SELECT * FROM properties WHERE id = ?', id)
 }
 
 // ---------- 3. Property details ----------

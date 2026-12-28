@@ -13,7 +13,7 @@ import type { AppEnv } from '../env'
 import { page } from '../views/layout'
 import { AiNote, Empty, Field, Pager, Pill, Select, Stat, Table, Tabs } from '../views/components'
 import { permissionsFor, requirePerm, requireStaff } from '../lib/auth'
-import { all, enqueue, first, insertId, loadPricing, loadPricingMany, logActivity, monthOccupancy, placeholders, roomAvailability, run } from '../lib/db'
+import { all, enqueue, first, ID_LIST, insertId, loadPricing, loadPricingMany, logActivity, monthOccupancy, placeholders, roomAvailability, run } from '../lib/db'
 import { searchProperties, destinations } from '../lib/properties'
 import { filtersFromQuery } from '../lib/search'
 import { combinedQuotationPrice, gstLabel, quotationInclusions, splitGuests } from '../lib/quotation-pricing'
@@ -60,8 +60,8 @@ opsRoutes.get('/staff/finder', requirePerm('manage_quotes'), async (c) => {
   const hasMore = all_.length > pageNo * FINDER_PAGE
   const ids = results.map((r) => r.id)
   const [internal, rooms, dests] = await Promise.all([
-    ids.length ? all<Pick<PropertyRow, 'id' | 'owner_name' | 'owner_phone' | 'commission_pct' | 'internal_notes' | 'last_minute_note' | 'is_partner' | 'contact'>>(c.env, `SELECT id, owner_name, owner_phone, commission_pct, internal_notes, last_minute_note, is_partner, contact FROM properties WHERE id IN (${placeholders(ids.length)})`, ...ids) : Promise.resolve([]),
-    ids.length ? all<RoomRow>(c.env, `SELECT * FROM rooms WHERE active = 1 AND property_id IN (${placeholders(ids.length)}) ORDER BY base_rate`, ...ids) : Promise.resolve([]),
+    ids.length ? all<Pick<PropertyRow, 'id' | 'owner_name' | 'owner_phone' | 'commission_pct' | 'internal_notes' | 'last_minute_note' | 'is_partner' | 'contact'>>(c.env, `SELECT id, owner_name, owner_phone, commission_pct, internal_notes, last_minute_note, is_partner, contact FROM properties WHERE id IN (${ID_LIST})`, JSON.stringify(ids)) : Promise.resolve([]),
+    ids.length ? all<RoomRow>(c.env, `SELECT * FROM rooms WHERE active = 1 AND property_id IN (${ID_LIST}) ORDER BY base_rate`, JSON.stringify(ids)) : Promise.resolve([]),
     partial ? Promise.resolve([] as string[]) : destinations(c.env),
   ])
   // Dated searches need season pricing and availability: load both for every room at once (a handful of queries, not two per room).

@@ -200,6 +200,7 @@ function propertyForm(
   dests: string[],
   showContact: boolean,
   showNet: boolean,
+  oldUrls: string[] = [],
 ) {
   const fac = parseJson<string[]>(p.facilities, [])
   const meals = parseJson<string[]>(p.meal_plans, [])
@@ -248,6 +249,7 @@ function propertyForm(
                 <Field label="Public URL" hint="/stay/…"><input name="public_slug" value={p.public_slug ?? ''} maxlength={80} pattern="[a-z0-9-]*" placeholder="e.g. vagamon-pool-villa-gs14" /></Field>
               </div>
               <Field label="Also hide these words" hint="One per line: short brand name, website, Instagram handle, the resort's phone number… Each is shown to guests as the public name."><textarea name="hide_terms" rows={3} maxlength={1000}>{p.hide_terms ?? ''}</textarea></Field>
+              {!isNew && <Field label="Old web addresses" hint="One per line. Old links to this stay (e.g. from Google Search Console's “Not found (404)” list) move here permanently. Earlier public URLs are added automatically."><textarea name="old_urls" rows={2} maxlength={4000} placeholder="https://gosanchari.com/stay/old-resort-name-vagamon">{(oldUrls ?? []).join('\n')}</textarea></Field>}
             </fieldset>
           )}
           <div class="row wrap-row">
@@ -610,7 +612,8 @@ async function loadEditor(c: Context<AppEnv>, id: number) {
   // Per-room fixed-rate seasons are edited here; percentage and all-property seasons stay on the Rates page.
   const mine = seasonRows.filter((s) => s.property_id === p.id && s.room_id != null && (s.rate != null || s.supplement != null))
   const others = seasonRows.filter((s) => !mine.includes(s))
-  return propertyForm(c, p, rooms, media, mine, others, dests, await canSeeContacts(c), await canSeeNet(c))
+  const oldUrls = (await all<{ old_slug: string }>(c.env, 'SELECT old_slug FROM stay_redirects WHERE property_id = ? ORDER BY created_at', p.id)).map((r) => `${c.env.SITE_URL}/stay/${r.old_slug}`)
+  return propertyForm(c, p, rooms, media, mine, others, dests, await canSeeContacts(c), await canSeeNet(c), oldUrls)
 }
 
 propertyEditorRoutes.get('/admin/properties/new', requirePerm('manage_properties'), async (c) => propertyForm(c, {}, [], [], [], [], await destinations(c.env), await canSeeContacts(c), await canSeeNet(c)))
@@ -696,7 +699,7 @@ function propertyValues(f: Form, withContact: boolean, withNet: boolean, before?
 /** Saves the public alias, public URL and hidden words (admins only). Fills in defaults when missing, so every
  *  property always has an alias. Returns an error message when the admin's choice was not accepted. */
 export async function savePrivacy(c: Context<AppEnv>, f: Form, p: { id: number; name: string; destination: string; type: string; stay_type: string | null }): Promise<string | null> {
-  const cur = await first<{ public_name: string | null; public_slug: string | null; hide_terms: string }>(c.env, 'SELECT public_name, public_slug, hide_terms FROM properties WHERE id = ?', p.id)
+  const cur = await first<{ public_name: string | null; public_slug: string | null; hide_terms: string; slug: string }>(c.env, 'SELECT public_name, public_slug, hide_terms, slug FROM properties WHERE id = ?', p.id)
   const admin = canSeeRealNames(c.get('user'))
   let name = (admin ? str(f.public_name, 100) : '') || cur?.public_name || defaultPublicName(p)
   let slug = (admin ? aliasSlug(f.public_slug ?? '') : '') || cur?.public_slug || defaultPublicSlug(p)
@@ -715,6 +718,21 @@ export async function savePrivacy(c: Context<AppEnv>, f: Form, p: { id: number; 
     slug = cur?.public_slug || defaultPublicSlug(p)
   }
   await run(c.env, 'UPDATE properties SET public_name = ?, public_slug = ?, hide_terms = ? WHERE id = ?', name, slug, hide, p.id)
+  // The previous public URL keeps working: it moves permanently (301) to the new one.
+  const before = cur?.public_slug?.trim() || (cur ? defaultPublicSlug(p) : '')
+  if (before && before !== slug) await run(c.env, 'INSERT OR REPLACE INTO stay_redirects (old_slug, property_id) VALUES (?, ?)', before, p.id)
+  await run(c.env, 'DELETE FROM stay_redirects WHERE old_slug = ?', slug)
+  if (admin && f.old_urls != null) {
+    // Old links added by hand (full web address or just the part after /stay/), each sent to this stay.
+    const olds = [...new Set(String(f.old_urls).split(/[\s,]+/).map((u) => u.trim().replace(/[?#].*$/, '').replace(/\/+$/, '').split('/stay/').pop()!.split('/').pop()!.toLowerCase())
+      .filter((s) => /^[a-z0-9-]{3,120}$/.test(s) && s !== slug && s !== cur?.slug))].slice(0, 50)
+    await run(c.env, 'DELETE FROM stay_redirects WHERE property_id = ? AND old_slug NOT IN (SELECT value FROM json_each(?))', p.id, JSON.stringify([...olds, before]))
+    for (const o of olds) {
+      const taken = await first(c.env, 'SELECT 1 FROM properties WHERE id != ? AND (slug = ? OR public_slug = ?)', p.id, o, o)
+      if (taken) { err = `“${o}” is the web address of another property, so it was not added.`; continue }
+      await run(c.env, 'INSERT OR REPLACE INTO stay_redirects (old_slug, property_id) VALUES (?, ?)', o, p.id)
+    }
+  }
   bustMasker()
   return err
 }

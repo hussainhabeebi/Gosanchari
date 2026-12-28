@@ -8,6 +8,7 @@ import { publicSitemap } from '../src/lib/seo'
 import { buildMasker, defaultPublicSlug, nameCores } from '../src/lib/privacy'
 import { publicRoutes } from '../src/routes/public'
 import { similarProperties } from '../src/lib/properties'
+import { savePrivacy } from '../src/routes/admin-properties'
 
 function fixture() {
   const db = new DatabaseSync(':memory:')
@@ -100,5 +101,53 @@ describe('Search Console indexing fixes', () => {
     const q = await (await f.app.request('http://localhost/search?q=pool&sort=price_asc', {}, f.env)).text()
     expect(q).toContain('name="robots" content="noindex"')
     expect(q).toContain('href="/stays">All stays A–Z</a>')
+  })
+})
+
+describe('Search with dates on a large catalogue (Search Console 5xx)', () => {
+  it('works with more than 100 priced stays (D1 allows at most 100 bound values per query)', async () => {
+    const f = fixture()
+    const inner = f.env.DB
+    f.env.DB = { prepare(sql: string) {
+      const st = inner.prepare(sql); const bind = st.bind
+      st.bind = (...v: any[]) => { if (v.length > 100) throw new Error(`D1_ERROR: too many SQL variables (${v.length})`); return bind(...v) }
+      return st
+    } }
+    const addP = f.db.prepare("INSERT INTO properties (slug, name, type, destination, status, weekend_nights) VALUES (?, ?, 'resort', 'Munnar', 'live', '5,6')")
+    const addR = f.db.prepare("INSERT INTO rooms (property_id, name, base_rate, capacity, units, active) VALUES (?, 'Deluxe', 4000, 3, 2, 1)")
+    for (let i = 0; i < 130; i++) addR.run(Number(addP.run(`bulk-${i}`, `Bulk Resort ${i}`).lastInsertRowid))
+    for (const q of ['checkIn=2030-01-10&checkOut=2030-01-12&facility=pool&sort=recommended', 'checkIn=2030-01-10&checkOut=2030-01-11&guests=2&sort=recommended&view=map', 'checkIn=2020-01-10&checkOut=2020-01-11']) {
+      const res = await f.app.request('http://localhost/search?' + q, {}, f.env)
+      expect(res.status, q).toBe(200)
+    }
+  })
+})
+
+describe('Old stay addresses (Search Console 404s)', () => {
+  it('sends an old public URL and admin-listed old addresses to the stay with a 301', async () => {
+    const f = fixture()
+    const p = f.live[0]
+    f.db.prepare("UPDATE properties SET public_slug = 'tea-hill-stay-gs1' WHERE id = ?").run(p.id)
+    f.db.prepare("INSERT INTO stay_redirects (old_slug, property_id) VALUES ('the-gramere-resort-vagamon', ?)").run(p.id)
+    for (const old of ['the-gramere-resort-vagamon', defaultPublicSlug(p), 'anything-else-gs' + p.id]) {
+      const res = await f.app.request(`http://localhost/stay/${old}?guests=2`, { redirect: 'manual' }, f.env)
+      expect(res.status, old).toBe(301)
+      expect(res.headers.get('location')).toBe('/stay/tea-hill-stay-gs1?guests=2')
+    }
+    expect((await f.app.request('http://localhost/stay/never-existed-vagamon', { redirect: 'manual' }, f.env)).status).toBe(404)
+  })
+
+  it('records the previous public URL when it changes, and saves the admin old web addresses', async () => {
+    const f = fixture()
+    const p = f.live[0]
+    const c: any = { env: f.env, get: (k: string) => (k === 'user' ? { id: 1, role: 'admin' } : undefined) }
+    const row = () => f.db.prepare('SELECT * FROM properties WHERE id = ?').get(p.id) as any
+    await savePrivacy(c, { public_name: 'Tea Hill Stay', public_slug: 'tea-hill-stay', hide_terms: '' } as any, row())
+    await savePrivacy(c, { public_name: 'Tea Hill Stay', public_slug: 'tea-hill-retreat', hide_terms: '',
+      old_urls: 'https://gosanchari.com/stay/the-gramere-resort-vagamon?guests=2\nhttp://gosanchari.com/stay/le-crown-vagamon/\n' + p.slug } as any, row())
+    const olds = (f.db.prepare('SELECT old_slug FROM stay_redirects WHERE property_id = ? ORDER BY old_slug').all(p.id) as any[]).map((r) => r.old_slug)
+    expect(olds).toEqual(['le-crown-vagamon', 'tea-hill-stay', 'the-gramere-resort-vagamon'])
+    const res = await f.app.request('http://localhost/stay/tea-hill-stay', { redirect: 'manual' }, f.env)
+    expect(res.headers.get('location')).toBe('/stay/tea-hill-retreat')
   })
 })

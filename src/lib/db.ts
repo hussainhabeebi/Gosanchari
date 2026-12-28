@@ -26,6 +26,10 @@ export async function insertId(env: Env, sql: string, ...binds: Bind[]): Promise
   return Number(r.meta.last_row_id)
 }
 
+/** `IN (${ID_LIST})` with JSON.stringify(ids) as ONE bound value: D1 rejects queries with more than 100 bound values,
+ *  so lists of property/room ids (which grow with the catalogue) must not be bound one by one. */
+export const ID_LIST = 'SELECT value FROM json_each(?)'
+
 export function placeholders(n: number): string {
   return Array(n).fill('?').join(',')
 }
@@ -66,19 +70,20 @@ export interface RoomAvailability {
 export async function roomAvailability(env: Env, propertyIds: number[], checkIn: string, checkOut: string, excludeQuoteId?: number, excludeBookingId?: number): Promise<Map<number, RoomAvailability>> {
   const out = new Map<number, RoomAvailability>()
   if (!propertyIds.length) return out
-  const ph = placeholders(propertyIds.length)
+  const ph = ID_LIST // one bound value however many ids (D1 allows 100 per query)
+  const idj = JSON.stringify(propertyIds)
   const now = nowIso()
   const [rooms, bookings, blocks] = await Promise.all([
-    all<{ id: number; property_id: number; units: number }>(env, `SELECT id, property_id, units FROM rooms WHERE active = 1 AND property_id IN (${ph})`, ...propertyIds),
+    all<{ id: number; property_id: number; units: number }>(env, `SELECT id, property_id, units FROM rooms WHERE active = 1 AND property_id IN (${ph})`, idj),
     all<{ room_id: number; check_in: string; check_out: string; rooms_count: number }>(
       env,
       `SELECT b.room_id, b.check_in, b.check_out, b.rooms_count FROM bookings b WHERE b.property_id IN (${ph}) AND b.check_in < ? AND b.check_out > ? AND b.id != ? AND ${ACTIVE_BOOKING}`,
-      ...propertyIds, checkOut, checkIn, excludeBookingId ?? -1, now,
+      idj, checkOut, checkIn, excludeBookingId ?? -1, now,
     ),
     all<{ property_id: number; room_id: number | null; date: string; quotation_id: number | null }>(
       env,
       `SELECT property_id, room_id, date, quotation_id FROM blocked_dates WHERE property_id IN (${ph}) AND date >= ? AND date < ? AND (hold_until IS NULL OR hold_until > ?)`,
-      ...propertyIds, checkIn, checkOut, now,
+      idj, checkIn, checkOut, now,
     ),
   ])
   const nights = eachNight(checkIn, checkOut)
@@ -128,10 +133,11 @@ export async function loadPricing(env: Env, roomId: number): Promise<{ room: Roo
 export async function loadPricingMany(env: Env, propertyIds: number[]): Promise<Map<number, { room: RoomRates & { name: string; capacity: number }; seasons: SeasonRate[] }>> {
   const out = new Map<number, { room: RoomRates & { name: string; capacity: number }; seasons: SeasonRate[] }>()
   if (!propertyIds.length) return out
-  const ph = placeholders(propertyIds.length)
+  const ph = ID_LIST // one bound value however many ids (D1 allows 100 per query)
+  const idj = JSON.stringify(propertyIds)
   const [rooms, seasons] = await Promise.all([
-    all<RoomRates & { name: string; capacity: number }>(env, `SELECT r.id, r.property_id, r.name, r.base_rate, r.weekend_rate, r.min_nights, r.capacity, r.units, r.staff_rate, r.net_rate, r.base_guests, r.extra_adult_rate, r.extra_child_rate, p.weekend_nights, p.rate_meal_plan FROM rooms r JOIN properties p ON p.id = r.property_id WHERE r.property_id IN (${ph}) AND r.active = 1`, ...propertyIds),
-    all<SeasonRate>(env, `SELECT id, property_id, room_id, name, start_date, end_date, rate, pct_adjust, min_nights, kind, staff_rate, net_rate, weekend_rate, staff_weekend_rate, net_weekend_rate, supplement, net_supplement, meal_plan, source, applicable_weekdays FROM season_rates WHERE property_id IN (${ph}) OR property_id IS NULL`, ...propertyIds),
+    all<RoomRates & { name: string; capacity: number }>(env, `SELECT r.id, r.property_id, r.name, r.base_rate, r.weekend_rate, r.min_nights, r.capacity, r.units, r.staff_rate, r.net_rate, r.base_guests, r.extra_adult_rate, r.extra_child_rate, p.weekend_nights, p.rate_meal_plan FROM rooms r JOIN properties p ON p.id = r.property_id WHERE r.property_id IN (${ph}) AND r.active = 1`, idj),
+    all<SeasonRate>(env, `SELECT id, property_id, room_id, name, start_date, end_date, rate, pct_adjust, min_nights, kind, staff_rate, net_rate, weekend_rate, staff_weekend_rate, net_weekend_rate, supplement, net_supplement, meal_plan, source, applicable_weekdays FROM season_rates WHERE property_id IN (${ph}) OR property_id IS NULL`, idj),
   ])
   for (const room of rooms) {
     out.set(room.id, { room, seasons: seasons.filter((s) => (s.property_id === room.property_id || s.property_id == null) && (s.room_id == null || s.room_id === room.id)) })
