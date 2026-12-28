@@ -1,5 +1,5 @@
 import { savePrivacy } from './admin-properties'
-import { canSeeRealNames, defaultPublicName, idFromPropertyCode, nameMatchSql } from '../lib/privacy'
+import { canSeeRealNames, defaultPublicName, idFromPropertyCode, nameMatchSql, propertyCode } from '../lib/privacy'
 // Admin pages 31–40: dashboard, properties, rates, offers, all enquiries/quotes/bookings, payments, guests.
 
 import { Hono, type Context } from 'hono'
@@ -339,7 +339,7 @@ adminRoutes.get('/admin/rates/expiring', requirePerm('manage_rates'), async (c) 
   const today = todayIST()
   return page(c, { title: 'Expiring rates', area: 'admin', active: 'rate-expiry' }, (
     <div class="stack-lg">
-      <h1>Expiring season rates</h1>
+      <div class="row-between wrap-row"><h1>Expiring season rates</h1>{rows.length > 0 && <a class="btn btn-outline" href="/admin/rates/expiring/export">Export CSV</a>}</div>
       <p class="muted">Season, off-season and holiday rate periods that end within {EXPIRY_WINDOW_DAYS} days (or have already ended) and have no newer rates of the same type.
         They disappear from this list once you add the new period's rates. A WhatsApp reminder goes out 30 days and 7 days before, and on the last day
         (choose who gets it in <a href="/admin/settings">Settings → Notifications</a>).</p>
@@ -369,6 +369,24 @@ adminRoutes.get('/admin/rates/expiring', requirePerm('manage_rates'), async (c) 
       ) : <Empty>No season rates are ending in the next {EXPIRY_WINDOW_DAYS} days. All clear.</Empty>}
     </div>
   ))
+})
+
+// The same list as a spreadsheet (opens in Excel / Google Sheets). Non-admins get resort aliases (name mask).
+adminRoutes.get('/admin/rates/expiring/export', requirePerm('manage_rates'), async (c) => {
+  const today = todayIST()
+  const rows = (await rateExpiryAlerts(c.env)).map((r) => ({
+    Property: r.property_name ?? 'All properties',
+    'Property code': r.property_id ? propertyCode(r.property_id) : '',
+    Location: r.destination ?? '',
+    'Rate period': r.name,
+    Type: seasonKindLabel(r.kind),
+    'Room / meal-plan rates': r.rows,
+    'Start date': r.start_date,
+    'End date': r.end_date,
+    Status: expiryText(r.end_date, today),
+  }))
+  await logActivity(c.env, c.get('user')!.id, 'export.expiring_rates', 'season_rate', null, { rows: rows.length })
+  return new Response('\ufeff' + toCsv(rows), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="expiring-rates-${today}.csv"` } })
 })
 
 adminRoutes.post('/admin/rates/expiring/dismiss', requirePerm('manage_rates'), async (c) => {
