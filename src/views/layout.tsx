@@ -334,6 +334,12 @@ const Footer: FC<{ settings: Settings }> = ({ settings }) => (
         </p>
       </div>
       <div>
+        <h4>Explore</h4>
+        <p>
+          <a href="/stays">All stays by destination</a><br />
+          <a href="/search">Search stays</a><br />
+          <a href="/blog">Travel blog</a><br />
+        </p>
         <h4>Policies</h4>
         <p>
           <a href="/policies/privacy">Privacy policy</a><br />

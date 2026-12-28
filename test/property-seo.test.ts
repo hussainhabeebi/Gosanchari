@@ -111,7 +111,8 @@ describe('property SEO Details in Add / Edit property', () => {
     const r = await f.req('/stay/old-stay')
     expect(r.status).toBe(200)
     const html = await r.text()
-    expect(html).toContain('<title>Old Stay, Vagamon')
+    // No SEO title: the standard public title (alias + destination), never the real name.
+    expect(html).toContain('<title>Vagamon Resort GS-011, Vagamon')
     expect(metaContent(html, 'name', 'description')).toContain('Pine forest')
     expect(html).toContain('alt="Old caption"')
     expect(html).not.toContain('LEGACY GENERATED TEXT')

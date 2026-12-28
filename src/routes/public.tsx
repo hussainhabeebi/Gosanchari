@@ -31,7 +31,7 @@ import { clientIp, form, redirectMsg } from './helpers'
 import { createEnquiry } from '../lib/enquiries'
 import { homePlanDestinations } from './package-builder'
 import { channelFromReferer, enquiryChannel, gaIds, metaIds, recordAttribution } from '../lib/attribution'
-import { canSeeRealNames, defaultPublicSlug, idFromDefaultSlug, idFromPropertyCode, maskNames, roundCoord, stripJpegMetadata } from '../lib/privacy'
+import { canSeeRealNames, defaultPublicName, defaultPublicSlug, idFromDefaultSlug, idFromPropertyCode, maskNames, propertyCode, roundCoord, stripJpegMetadata } from '../lib/privacy'
 
 export const publicRoutes = new Hono<AppEnv>()
 
@@ -283,9 +283,12 @@ publicRoutes.get('/search', async (c) => {
     ].slice(0, 4)
   }
 
+  // Only /search and /search?destination=X are pages for Google; keyword, date, filter and sort combinations are
+  // endless near-duplicates, so they are "noindex" (their stay links are still followed).
+  const filteredSearch = [...new URL(c.req.url).searchParams.keys()].some((k) => k !== 'destination')
   const canonicalSearch = new URL('/search', c.env.SITE_URL)
   if (f.destination) canonicalSearch.searchParams.set('destination', f.destination)
-  return page(c, { title: f.destination ? `Stays in ${f.destination}` : 'Find a stay', description: `Homestays, villas, resorts and houseboats${f.destination ? ' in ' + f.destination : ' in Kerala'}.`, canonical: canonicalSearch.href, head: view === 'map' ? <LeafletHead /> : undefined }, (
+  return page(c, { title: f.destination ? `Stays in ${f.destination}` : 'Find a stay', description: `Homestays, villas, resorts and houseboats${f.destination ? ' in ' + f.destination : ' in Kerala'}.`, canonical: filteredSearch ? undefined : canonicalSearch.href, noindex: filteredSearch, head: view === 'map' ? <LeafletHead /> : undefined }, (
     <><section class="destination-hero"><div class="wrap"><span class="eyebrow">DESTINATION</span><h1>{f.destination || (f.kw ? `“${f.kw}”` : 'Kerala')}</h1><p>MISTY MOUNTAINS, ENDLESS MEMORIES</p></div></section><div class="wrap search-page">
       <input type="checkbox" id="filters-toggle" class="nav-toggle" />
       <aside class="filters">
@@ -349,7 +352,7 @@ publicRoutes.get('/search', async (c) => {
         )}
         <div class="results-bar">
           <label for="filters-toggle" class="btn btn-sm btn-outline filters-open">Filters</label>
-          <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'}</span>
+          <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'} · <a href="/stays">All stays A–Z</a></span>
           <form method="get" action="/search" class="inline sort-form">
             {[...baseParams.entries()].filter(([k]) => k !== 'sort').map(([k, v]) => <input type="hidden" name={k} value={v} />)}
             <Select name="sort" value={f.sort} class="autosubmit" options={[['recommended', 'Recommended'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['rating', 'Rating'], ['newest', 'Newest']]} />
@@ -394,6 +397,14 @@ publicRoutes.get('/search', async (c) => {
 })
 
 /** A property by its real slug, its public slug, or its default public slug ("…-gs14") when none is saved. */
+function publicSeoTitle(p: PropertyRow): string {
+  const alias = p.public_name?.trim() || defaultPublicName(p)
+  const t = p.seo_title?.trim() ?? ''
+  const lower = t.toLowerCase()
+  // The exact real name is fine: the name mask swaps it for the alias. Shortened or other names are not.
+  return t && [alias, propertyCode(p.id), p.name].some((n) => lower.includes(n.toLowerCase())) ? t : `${alias}, ${p.destination}`
+}
+
 async function findStay(env: AppEnv['Bindings'], slug: string): Promise<PropertyRow | null> {
   const p = await first<PropertyRow>(env, 'SELECT * FROM properties WHERE ? IN (slug, public_slug)', slug)
   if (p) return p
@@ -410,6 +421,13 @@ publicRoutes.get('/stay/:slug', async (c) => {
   const exactLocation = canSeeRealNames(user)
   const isStaffUser = !!user && user.role !== 'guest'
   if (!p || (p.status !== 'live' && !isStaffUser)) return page(c, { title: 'Not found', noindex: true }, <div class="wrap section"><Empty><h2>This stay is not available</h2><a href="/search">Browse stays</a></Empty></div>, 404)
+  // Old links (the real-name URL from before resort codes, or any other spelling) move permanently to the one public URL,
+  // so Google keeps a single page per stay. Staff keep the URL they opened (admins browse by the real slug).
+  const publicUrl = p.public_slug?.trim() || defaultPublicSlug(p)
+  if (!isStaffUser && c.req.param('slug') !== publicUrl) {
+    const qs = new URL(c.req.url).search
+    return c.redirect(`/stay/${encodeURIComponent(publicUrl)}${qs}`, 301)
+  }
   const settings = await getSettings(c.env)
   const [media, rooms, reviews, similar, saved] = await Promise.all([
     all<PhotoRow>(c.env, 'SELECT * FROM property_photos WHERE property_id = ? ORDER BY sort, id', p.id),
@@ -452,11 +470,13 @@ publicRoutes.get('/stay/:slug', async (c) => {
   }
 
   return page(c, {
-    title: p.seo_title || `${p.name}, ${p.destination}`,
+    // A custom SEO title is used only when it names the stay by its public name or code; older titles written with the
+    // resort's real name (or another resort's) fall back to the standard "<public name>, <destination>".
+    title: publicSeoTitle(p),
     description: propertyMetaDescription(p),
     noindex: p.status !== 'live' || preview,
     image: photos[0] ? (photos[0].r2_key.startsWith('http') ? photos[0].r2_key : c.env.SITE_URL + mediaUrl(photos[0].r2_key, 1200)) : undefined,
-    canonical: p.status === 'live' ? `${c.env.SITE_URL}/stay/${p.slug}` : undefined,
+    canonical: p.status === 'live' ? `${c.env.SITE_URL}/stay/${encodeURIComponent(publicUrl)}` : undefined,
     head: <LeafletHead />,
     hideJourneyBanner: true,
   }, (
@@ -898,6 +918,30 @@ publicRoutes.get('/offers', async (c) => {
 })
 
 // ---------- 9. About / Contact / Policies ----------
+// All stays A–Z by destination: one plain link to every live stay page, so each one is reachable by browsing
+// (search shows at most 60, and only stays with a published price).
+publicRoutes.get('/stays', async (c) => {
+  const rows = await all<PropertyRow>(c.env, "SELECT id, name, slug, destination, type, stay_type, public_name, public_slug, star_category FROM properties WHERE status = 'live' ORDER BY destination, id")
+  const groups = new Map<string, PropertyRow[]>()
+  for (const r of rows) groups.set(r.destination, [...(groups.get(r.destination) ?? []), r])
+  return page(c, { title: 'All stays in Kerala by destination', description: `Browse all ${rows.length} resorts, villas, homestays and houseboats on Go Sanchari, grouped by destination.` }, (
+    <div class="wrap section stays-directory">
+      <h1>All stays by destination</h1>
+      <p class="muted">{rows.length} stays. Open any stay for photos, rooms and a personalised offer, or <a href="/search">search by dates and budget</a>.</p>
+      <nav class="filter-chips" aria-label="Destinations">{[...groups.keys()].map((d) => <a class="chip" href={`#${slugifyAnchor(d)}`}>{d} ({groups.get(d)!.length})</a>)}</nav>
+      {[...groups.entries()].map(([d, list]) => (
+        <section id={slugifyAnchor(d)} class="stack-sm">
+          <h2><a href={`/search?destination=${encodeURIComponent(d)}`}>Stays in {d}</a></h2>
+          <ul class="stays-directory-list">
+            {list.map((p) => <li><a href={`/stay/${encodeURIComponent(p.public_slug?.trim() || defaultPublicSlug(p))}`}>{p.public_name?.trim() || defaultPublicName(p)}</a> <span class="muted small">{stayTypeLabel(p)}</span></li>)}
+          </ul>
+        </section>
+      ))}
+    </div>
+  ))
+})
+const slugifyAnchor = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
 publicRoutes.get('/about', async (c) => {
   const [content, s] = await Promise.all([getContent(c.env), getSettings(c.env)])
   return page(c, { title: 'About Our Kerala Travel Team', description: `Learn about ${s.business.name}, our Kerala-based travel team, and how to contact us for help choosing a stay and requesting a personalised offer.` }, (

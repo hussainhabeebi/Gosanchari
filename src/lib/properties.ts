@@ -254,7 +254,7 @@ async function sortCards(env: Env, cards: PropertyCard[], f: SearchFilters): Pro
 
 /** Similar properties from Vectorize (no text generation), with a database fallback. */
 export async function similarProperties(env: Env, propertyId: number, n = 4): Promise<PropertyCard[]> {
-  const cacheKey = `similar:${propertyId}`
+  const cacheKey = `similar2:${propertyId}`
   const cachedIds = await env.KV.get<number[]>(cacheKey, 'json')
   if (cachedIds) return cardsByIds(env, cachedIds)
   let ids: number[] = []
@@ -279,6 +279,14 @@ export async function similarProperties(env: Env, propertyId: number, n = 4): Pr
       )
       for (const e of extra) if (!ids.includes(e.id) && ids.length < n) ids.push(e.id)
     }
+  }
+  // Two slots go to the next stays in the same destination (by id, wrapping round), so every stay page is linked
+  // from its neighbours instead of the same few top-rated resorts collecting all the links.
+  const self = await first<{ destination: string }>(env, 'SELECT destination FROM properties WHERE id = ?', propertyId)
+  if (self) {
+    const ring = await all<{ id: number }>(env, "SELECT id FROM properties WHERE status = 'live' AND destination = ? AND id != ? ORDER BY (id < ?), id LIMIT 2", self.destination, propertyId, propertyId)
+    const keep = ids.filter((id) => !ring.some((r) => r.id === id)).slice(0, Math.max(0, n - ring.length))
+    ids = [...ring.map((r) => r.id), ...keep].slice(0, n)
   }
   await env.KV.put(cacheKey, JSON.stringify(ids), { expirationTtl: 6 * 3600 })
   return cardsByIds(env, ids)

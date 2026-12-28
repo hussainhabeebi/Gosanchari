@@ -1,3 +1,4 @@
+import { defaultPublicSlug } from '../src/lib/privacy'
 // @ts-expect-error Test runtime uses Node 24; app types intentionally target Workers.
 import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error Node filesystem is used only by the local test fixture.
@@ -36,7 +37,7 @@ describe('Popular Stays property preview',()=>{
       expect(html).toContain('data-preview-room-price');expect(html).toContain('Meal plans:');expect(html).toContain('Get Quote');expect(html).not.toContain('>Book</button>');
       expect(html).toContain('Personal');expect(html).toContain('Advisor');expect(html).toContain('data-advisor-whatsapp');expect(html).toContain('action="/enquiry"');
       expect(html).toContain('name="property_id" value="'+f.property.id+'"');expect(html).toContain('name="adults"');expect(html).toContain('name="children"');expect(html).toContain('name="rooms"');
-      expect(html).toContain('rel="canonical" href="http://localhost/stay/'+f.property.slug+'"');
+      expect(html).toContain('rel="canonical" href="http://localhost/stay/'+defaultPublicSlug(f.db.prepare('SELECT * FROM properties WHERE id=?').get(f.property.id))+'"');
       expect(html).not.toContain('Similar properties');
       const direct=await(await f.app.request('http://localhost/stay/'+f.property.slug,{},f.env)).text();expect(direct).not.toContain('data-preview-gallery');expect(direct).toContain('class="mobile-book-bar"');
       expect(JSON.stringify(['properties','rooms','property_photos','season_rates'].map(t=>f.db.prepare('SELECT * FROM '+t+' ORDER BY id').all()))).toBe(before);

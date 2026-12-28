@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error Node filesystem is used only by the local test fixture.
 import { readFileSync, readdirSync } from 'node:fs'
+import { defaultPublicSlug } from '../src/lib/privacy'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { propertyMetaDescription, publicCanonical, publicSitemap, robotsText, travelAgencySchema } from '../src/lib/seo'
@@ -9,6 +10,7 @@ import { DEFAULT_SETTINGS } from '../src/lib/settings'
 import { jsonScript } from '../src/views/components'
 import { page } from '../src/views/layout'
 import { publicRoutes } from '../src/routes/public'
+const pubSlug = (f: any) => defaultPublicSlug(f.db.prepare('SELECT * FROM properties WHERE id = ?').get(f.property.id))
 
 function fixture(categories: string[] = []) {
   const db = new DatabaseSync(':memory:')
@@ -84,8 +86,11 @@ describe('public technical SEO',()=>{
         const html=await(await f.app.request('http://localhost'+path+'?utm_source=test',{},f.env)).text()
         expect(html).toContain('rel="canonical" href="http://localhost'+path+'"')
       }
+      // A destination listing is the page Google indexes; filter/sort/date combinations are noindex with no canonical.
+      const dest=await(await f.app.request('http://localhost/search?destination=MUNNAR',{},f.env)).text()
+      expect(dest).toContain('rel="canonical" href="http://localhost/search?destination=Munnar%2C+Kerala"');expect(dest).not.toContain('name="robots"')
       const html=await(await f.app.request('http://localhost/search?destination=MUNNAR&guests=2&sort=price_desc&view=map',{},f.env)).text()
-      expect(html).toContain('rel="canonical" href="http://localhost/search?destination=Munnar%2C+Kerala"')
+      expect(html).toContain('name="robots" content="noindex"');expect(html).not.toContain('rel="canonical"')
       const privateHtml=await(await f.app.request('http://localhost/staff/metadata-check',{},f.env)).text()
       expect(privateHtml).toContain('name="robots" content="noindex"');expect(privateHtml).not.toContain('rel="canonical"')
       for(const path of ['/q/private-token','/admin','/staff/quotes/1','/invoice/secret','/my/bookings']) expect(publicCanonical('https://gosanchari.com',path)).toBeUndefined()
@@ -115,7 +120,7 @@ describe('public technical SEO',()=>{
       expect(schema.image).toContain('https://images.example.test/existing-photo.jpg')
       expect(schema).not.toHaveProperty('aggregateRating');expect(schema).not.toHaveProperty('offers')
       expect(JSON.stringify(schema)).not.toMatch(/staff_rate|net_rate|owner_phone|contact_person/)
-      expect(html).toContain('rel="canonical" href="http://localhost/stay/'+f.property.slug+'"')
+      expect(html).toContain('rel="canonical" href="http://localhost/stay/'+pubSlug(f)+'"')
       const preview=await(await f.app.request('http://localhost/stay/'+f.property.slug+'?preview=1',{},f.env)).text()
       expect(preview).toContain('name="robots" content="noindex"')
       f.db.prepare('UPDATE properties SET rating_count=2,rating_avg=4.5 WHERE id=?').run(f.property.id)
@@ -139,18 +144,18 @@ describe('public technical SEO',()=>{
       let before=snapshot()
       let xml=await(await f.app.request('http://localhost/sitemap.xml',{},f.env)).text()
       expect(snapshot()).toBe(before)
-      expect(xml).toContain('http://localhost/enquiry');expect(xml).toContain('/stay/'+f.property.slug)
+      expect(xml).toContain('http://localhost/enquiry');expect(xml).toContain('/stay/'+pubSlug(f)+'<');expect(xml).not.toContain('/stay/'+f.property.slug+'<')
       expect(xml).not.toContain('/policies/privacy')
       expect(xml).not.toMatch(/\/staff|\/admin|\/my|\/q\/|\/invoice|\/booking|\/enquiry\/thanks|token=/)
       f.db.prepare("UPDATE properties SET status='hidden' WHERE id=?").run(f.property.id)
-      xml=await(await f.app.request('http://localhost/sitemap.xml',{},f.env)).text();expect(xml).not.toContain('/stay/'+f.property.slug)
+      xml=await(await f.app.request('http://localhost/sitemap.xml',{},f.env)).text();expect(xml).not.toContain('/stay/'+pubSlug(f))
       f.db.prepare("UPDATE properties SET status='draft' WHERE id=?").run(f.property.id)
-      expect(await(await f.app.request('http://localhost/sitemap.xml',{},f.env)).text()).not.toContain('/stay/'+f.property.slug)
+      expect(await(await f.app.request('http://localhost/sitemap.xml',{},f.env)).text()).not.toContain('/stay/'+pubSlug(f))
       f.db.prepare("UPDATE properties SET status='live' WHERE id=?").run(f.property.id)
       f.db.prepare('UPDATE content SET value=? WHERE key=?').run(JSON.stringify({privacy:'Existing saved policy text',terms:'',cancellation:''}),'policies')
       before=snapshot();const response=await f.app.request('http://localhost/sitemap.xml',{},f.env);xml=await response.text()
       expect(response.headers.get('content-type')).toBe('application/xml; charset=utf-8')
-      expect(xml).toContain('/policies/privacy');expect(xml).toContain('/stay/'+f.property.slug)
+      expect(xml).toContain('/policies/privacy');expect(xml).toContain('/stay/'+pubSlug(f))
       expect([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].length).toBe(new Set([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m=>m[1])).size)
       expect(snapshot()).toBe(before)
     } finally {f.db.close()}

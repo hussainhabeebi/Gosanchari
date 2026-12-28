@@ -1770,3 +1770,9 @@ body:has(.qapp) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .prop-code.copied::after { content: '✓'; opacity: 1; }
 h1 .prop-code { font-size: .9rem; margin-left: 4px; }
 .prop-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+
+/* All stays directory (/stays) */
+.stays-directory .filter-chips { margin: 12px 0 24px; flex-wrap: wrap; }
+.stays-directory section { margin-top: 24px; }
+.stays-directory-list { columns: 3 240px; column-gap: 24px; padding-left: 18px; margin: 8px 0 0; }
+.stays-directory-list li { break-inside: avoid; margin: 4px 0; }

@@ -106,6 +106,42 @@ export interface Masker {
   unmask(text: string): string
 }
 
+// Words that describe a stay rather than name it; dropped to find a resort's distinctive name.
+const GENERIC = new Set(['resort', 'resorts', 'hotel', 'hotels', 'homestay', 'homestays', 'home', 'stay', 'stays', 'villa', 'villas', 'cottage', 'cottages',
+  'spa', 'and', 'by', 'at', 'in', 'of', 'the', 'retreat', 'retreats', 'inn', 'lodge', 'camp', 'camps', 'tent', 'tents', 'glamping', 'houseboat', 'houseboats',
+  'boutique', 'luxury', 'premium', 'farm', 'farmhouse', 'estate', 'bungalow', 'plantation', 'residency', 'suites', 'apartment', 'apartments', 'tree', 'house',
+  'kerala', 'india', 'pvt', 'ltd'])
+// Ordinary words that must never be masked on their own even if a resort is named after them.
+const COMMON = new Set(['nature', 'valley', 'green', 'hills', 'hill', 'view', 'views', 'mist', 'misty', 'river', 'lake', 'garden', 'gardens', 'paradise', 'heaven',
+  'mountain', 'mountains', 'forest', 'woods', 'wild', 'jungle', 'palace', 'grand', 'royal', 'feel', 'autumn', 'spring', 'summer', 'winter', 'sunrise', 'sunset',
+  'cloud', 'clouds', 'nest', 'tea', 'coffee', 'spice', 'spices', 'country', 'county', 'castle', 'pearl', 'emerald', 'golden', 'silver', 'blue', 'white', 'peak', 'top',
+  'bliss', 'serene', 'haven', 'escape', 'island', 'beach', 'backwater', 'backwaters', 'waterfall', 'falls', 'meadow', 'meadows', 'breeze', 'family', 'holiday',
+  'woodland', 'woodlands', 'highland', 'highlands', 'riverside', 'lakeside', 'hillside', 'treetop', 'treetops', 'sunshine', 'elephant', 'blossom', 'blossoms',
+  'heritage', 'colonial', 'mansion', 'panorama', 'panoramic', 'windmill', 'monsoon', 'evergreen', 'greenery', 'rainbow', 'twilight', 'mistland', 'horizon',
+  'cardamom', 'pepper', 'orchard', 'harmony', 'tranquil', 'paradise', 'kingdom', 'crystal', 'diamond', 'sapphire', 'national', 'international'])
+
+/** Distinctive short forms of a real name: "Goldenrocks Resort & Spa" → "Goldenrocks"; "Ice Hills Vagamon" → "Ice Hills".
+ *  Generic stay words and destination names are dropped from the ends; a single ordinary word ("The Feel") is never used. */
+export function nameCores(name: string, destinations: Set<string>): string[] {
+  const words = name.replace(/[&|,()\-–—]+/g, ' ').split(/\s+/).filter(Boolean)
+  const drop = (w: string) => GENERIC.has(w.toLowerCase()) || destinations.has(w.toLowerCase())
+  let a = 0, b = words.length
+  while (a < b && drop(words[a])) a++
+  while (b > a && drop(words[b - 1])) b--
+  const core = words.slice(a, b)
+  const out: string[] = []
+  const ok = (ws: string[]) => {
+    const text = ws.join(' ')
+    // One word: long enough to be a made-up name (8+ letters), not an ordinary word. Several words: at least one not ordinary.
+    if (ws.length === 1) return text.length >= 8 && !COMMON.has(text.toLowerCase())
+    return text.length >= 7 && ws.some((w) => w.length >= 3 && !COMMON.has(w.toLowerCase()) && !GENERIC.has(w.toLowerCase()))
+  }
+  if (core.length && core.length < words.length && ok(core)) out.push(core.join(' '))
+  // The first distinctive word on its own ("Goldenrocks" from "Goldenrocks Kakkadampoyil").
+  if (core.length > 1 && ok([core[0]]) && /[A-Z]/.test(core[0][0])) out.push(core[0])
+  return out
+}
+
 /** Build the masker from property rows. Terms shorter than 4 characters, or equal to a destination name,
  *  are skipped so masking never rewrites ordinary words ("Munnar") across the site. */
 export function buildMasker(rows: PrivacyRow[], destinations: string[] = []): Masker {
@@ -128,6 +164,8 @@ export function buildMasker(rows: PrivacyRow[], destinations: string[] = []): Ma
     const alias = publicName(r)
     if (alias !== r.name) {
       add(r.name, alias)
+      // Short forms written in descriptions/FAQs/SEO titles ("Goldenrocks" for "Goldenrocks Resort & Spa").
+      for (const core of nameCores(r.name, dest)) add(core, alias)
       if (alias.length >= 4) unmaskMap.set(alias.toLowerCase(), r.name)
     }
     for (const t of (r.hide_terms ?? '').split(/\r?\n|,/)) add(t, alias)
