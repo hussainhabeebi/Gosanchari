@@ -9,8 +9,10 @@ export function analyticsPage(input: {
   // The enquiry thank-you page is noindex but is where an enquiry (generate_lead) is counted: it is tracked under a
   // fixed category, never the enquiry number.
   const thanks = /^\/enquiry\/thanks\/[A-Za-z0-9-]{4,40}$/.test(input.path)
+  // Filtered search results are noindex for Google Search, but they are still visits: counted as "/search".
+  const search = input.path === '/search'
   if (input.readiness !== GA4_READINESS || input.origin !== 'https://gosanchari.com' ||
-      input.area !== 'public' || input.authenticated || (input.noindex && !thanks) || input.embedded || input.status !== 200) return
+      input.area !== 'public' || input.authenticated || (input.noindex && !thanks && !search) || input.embedded || input.status !== 200) return
   if (thanks) return /Google Analytics|GA4/i.test(input.policy) && /consent/i.test(input.policy) && !/policy is being updated/i.test(input.policy) ? '/enquiry/thanks' : undefined
   // This is a sanity check, not legal approval. The readiness flag attests to the manual review.
   if (!/Google Analytics|GA4/i.test(input.policy) || !/consent/i.test(input.policy) ||
@@ -19,6 +21,7 @@ export function analyticsPage(input: {
     '/': 'Home', '/search': 'Find a stay', '/offers': 'Packages', '/about': 'About',
     '/contact': 'Contact', '/policies/privacy': 'Privacy policy',
     '/policies/terms': 'Terms', '/policies/cancellation': 'Cancellation policy', '/blog': 'Blog', '/plan': 'Package builder',
+    '/stays': 'All stays',
   }
   // Use a fixed public page category, never a slug, customer token, title or search input.
   if (/^\/stay\/[a-z0-9-]+$/.test(input.path)) return '/stay/property'

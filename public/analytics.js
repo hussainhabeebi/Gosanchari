@@ -5,7 +5,7 @@
   if (!root || window.__gsAnalytics) return;
   window.__gsAnalytics = true;
   const id = 'G-GKM3ZDK7XT';
-  const paths = ['/', '/search', '/offers', '/about', '/contact', '/policies/privacy', '/policies/terms', '/policies/cancellation', '/stay/property', '/blog', '/plan', '/enquiry/thanks'];
+  const paths = ['/', '/search', '/offers', '/about', '/contact', '/policies/privacy', '/policies/terms', '/policies/cancellation', '/stay/property', '/blog', '/plan', '/enquiry/thanks', '/stays'];
   const path = root.dataset.page;
   if (location.origin !== 'https://gosanchari.com' || !(paths.includes(path) || /^\/blog\/[a-z0-9-]{1,100}$/.test(path))) return;
   // Enquiry thank-you page: one generate_lead with a fixed channel name (never the enquiry number or form data).
@@ -16,6 +16,7 @@
   const panel = root.querySelector('[data-consent-panel]');
   const preferences = root.querySelector('[data-consent-settings]');
   let loaded = false;
+  let send = null;
   let withdrawn = false;
   let tag;
   const queued = [];
@@ -70,6 +71,7 @@
       cookie_flags: 'SameSite=Lax;Secure', cookie_expires: 15552000, cookie_update: false,
     }));
     gtag('event', 'page_view', Object.assign({ send_to: id }, safe));
+    send = (name, params) => { if (!withdrawn) gtag('event', name, Object.assign({ send_to: id, transport_type: 'beacon' }, params)); };
     if (lead) gtag('event', 'generate_lead', { send_to: id, lead_source: lead });
     tag = document.createElement('script');
     tag.async = true;
@@ -162,4 +164,14 @@
   });
   panel.hidden = choice === 'accepted' || choice === 'rejected';
   if (choice === 'accepted') start();
+  // WhatsApp button clicks: counted separately from enquiries and bookings (a click is not a lead). Only our own
+  // number (wa.me/<number>), not "share on WhatsApp" links; the location is a fixed name, never the message text.
+  const pageNames = { '/': 'home', '/stay/property': 'property_page', '/enquiry/thanks': 'enquiry_thanks', '/plan': 'package_builder' };
+  document.addEventListener?.('click', event => {
+    const link = typeof event.target?.closest === 'function' && event.target.closest('a[href*="wa.me/"]');
+    if (!link || !send || !/wa\.me\/\d{8,15}(?:[?/]|$)/.test(link.href)) return;
+    const where = link.dataset.wa || (link.classList.contains('wa-float') ? 'need_help' : link.closest('header') ? 'header'
+      : pageNames[path] || (path.startsWith('/blog/') ? 'blog' : path.slice(1).replace(/\//g, '_')));
+    send('whatsapp_click', { wa_location: where, page_category: path });
+  }, true);
 })();

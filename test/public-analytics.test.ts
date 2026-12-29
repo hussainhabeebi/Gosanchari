@@ -24,6 +24,7 @@ function browser(options: { stored?: any; unavailable?: boolean; path?: string; 
   const document = {
     get cookie() { return [...state.cookies].map(([k,v]:any)=>k+'='+v).join('; ') },
     set cookie(value:string) { if(state.failCookie) return; const [pair]=value.split(';'); const eq=pair.indexOf('='); const name=pair.slice(0,eq); if(value.includes('Max-Age=0')) state.cookies.delete(name); else state.cookies.set(name,pair.slice(eq+1)) },
+    clicks: [] as any[], addEventListener(event: string, fn: any) { if (event === 'click') this.clicks.push(fn) },
     getElementById: () => options.eligible === false ? null : root,
     createElement: () => ({textContent:'',setAttribute(){},removed:false,remove(){this.removed=true}}), head: { appendChild: (node: any) => scripts.push(node) }
   }
@@ -146,6 +147,23 @@ describe('consent-first public GA4', () => {
     expect(analyticsPage({...ready,path:'/plan'})).toBe('/plan')
     expect(analyticsPage({...ready,path:'/blog/x?email=a@b.c'})).toBeUndefined()
   })
+  it('counts WhatsApp clicks as whatsapp_click (never as a lead), only after consent and only for our own number', () => {
+    const link = (href: string, cls = '', inHeader = false) => ({ href, classList: { contains: (c: string) => cls.split(' ').includes(c) }, dataset: {}, closest(sel: string) { return sel === 'header' ? (inHeader ? {} : null) : this } })
+    const click = (b: any, a: any) => b.document.clicks.forEach((fn: any) => fn({ target: a }))
+    const b = browser({ path: '/stay/property' })
+    click(b, link('https://wa.me/919995230030', 'wa-float'))
+    expect(b.commands()).toHaveLength(0) // no consent yet: nothing sent
+    b.nodes.accept.click()
+    click(b, link('https://wa.me/919995230030', 'wa-float'))
+    click(b, link('https://wa.me/919995230030?text=Hi', 'btn btn-wa', true))
+    click(b, link('https://wa.me/919995230030?text=Hello'))
+    click(b, link('https://wa.me/?text=Share%20this%20stay', 'btn btn-wa')) // a share link, not a contact
+    const wa = b.commands().filter((c: any[]) => c[0] === 'event' && c[1] === 'whatsapp_click').map((c: any[]) => c[2].wa_location)
+    expect(wa).toEqual(['need_help', 'header', 'property_page'])
+    expect(b.commands().some((c: any[]) => c[1] === 'generate_lead')).toBe(false)
+    expect(JSON.stringify(b.commands())).not.toContain('919995230030')
+  })
+
   it('sends one generate_lead with only the channel on the thank-you page, after consent', () => {
     const before=browser({path:'/enquiry/thanks',lead:'blog'});expect(before.commands()).toHaveLength(0)
     before.nodes.accept.click()
@@ -247,6 +265,10 @@ describe('consent-first public GA4', () => {
     app.use('*', async (c,next)=>{c.set('user',c.req.header('x-test-user') ? {id:1,role:'guest',language:'en'} : null);await next()})
     app.get('*', c=>page(c,{title:'Never use this title private@example.com',noindex:c.req.path.startsWith('/q/'),area:c.req.path.startsWith('/staff')?'staff':'public'},'public content'))
     const env:any={SITE_URL:'https://gosanchari.com',GA4_READINESS:GA4_READINESS,TURNSTILE_SITE_KEY:'',KV:{async get(key:string){return key.includes('content')?{policies:{privacy:ready.policy}}:DEFAULT_SETTINGS}},DB:{prepare(){throw Error('Must not query customer data')}}}
+    // Filtered search results are noindex for Google Search but still counted, as "/search" without the query.
+    const filtered=await(await app.request('https://gosanchari.com/search?q=pool',{},env)).text()
+    expect(analyticsPage({...ready,path:'/search',noindex:true})).toBe('/search');expect(analyticsPage({...ready,path:'/stays'})).toBe('/stays')
+    expect(filtered).not.toContain('pool"')
     const html=await(await app.request('https://gosanchari.com/search?email=private@example.com',{},env)).text()
     expect(html).toContain('id="public-analytics" data-page="/search"')
     const controller=html.slice(html.indexOf('<aside id="public-analytics"'),html.indexOf('</aside>',html.indexOf('<aside id="public-analytics"')))
