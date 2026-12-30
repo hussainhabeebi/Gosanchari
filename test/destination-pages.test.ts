@@ -88,15 +88,19 @@ describe('destination landing pages', () => {
 
   it('admin edits the page in Content → Destinations (banner upload, SEO fields, FAQs) and switches it on', async () => {
     const f = await setup()
-    const editor = await (await f.req('/admin/content', { cookie: f.admin.cookie })).text()
+    const list = await (await f.req('/admin/content', { cookie: f.admin.cookie })).text()
+    expect(list).toContain(`href="/admin/destinations/${f.munnar.id}"`)
+    expect(list).not.toContain('name="seo_title"')
+    const editor = await (await f.req(`/admin/destinations/${f.munnar.id}`, { cookie: f.admin.cookie })).text()
     expect(editor).toContain('name="seo_title"')
-    expect(editor).toContain('Preview /destinations/munnar')
+    expect(editor).toContain('Preview page')
     const r = await f.req(`/admin/destinations/${f.munnar.id}`, { method: 'POST', cookie: f.admin.cookie, body: {
       name: 'Munnar', blurb: f.munnar.blurb, image: f.munnar.image, sort: '0', popular: '1', page_enabled: '1', banner: '', banner_upload: pngFile('banner.png'),
       h1: 'Discover Resorts in Munnar', tagline: 'Hills and tea', seo_title: 'Munnar Resorts', seo_description: 'Best Munnar stays.', intro: 'Intro', content: 'Guide',
       faqs: 'Q: Best time?\nA: September to March.\n\nQ: Empty answer\n',
     } })
     expect(r.status).toBe(303)
+    expect(r.headers.get('location')).toContain(`/admin/destinations/${f.munnar.id}`)
     const row = f.db.prepare('SELECT * FROM destinations WHERE id = ?').get(f.munnar.id) as any
     expect(row.page_enabled).toBe(1)
     expect(row.banner).toMatch(/^destinations\/.+\.png$/)

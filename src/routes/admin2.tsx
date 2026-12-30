@@ -562,41 +562,21 @@ admin2Routes.get('/admin/content', requirePerm('manage_content'), async (c) => {
       </form>
       <section class="card stack">
         <h2>Popular destinations</h2>
-        <p class="muted small">Each destination can have its own Google landing page at /destinations/name (open "Landing page" to edit it). Listings, the stay count and the stay categories update automatically.</p>
-        {dests.map((d) => (
-          <form method="post" action={`/admin/destinations/${d.id}`} enctype="multipart/form-data" class="stack-sm dest-form">
-            <div class="row wrap-row">
-              <img class="thumb" src={mediaUrl(d.image, 120)} alt="" />
-              <input name="name" value={d.name} class="w-md" />
-              <input name="blurb" value={d.blurb ?? ''} placeholder="Short line" />
-              <input name="image" value={d.image ?? ''} placeholder="Image URL or upload →" class="w-md" />
-              <input type="file" name="upload" accept="image/*" />
-              <input type="number" name="sort" value={d.sort} class="w-sm" title="Order" />
-              <label class="check small"><input type="checkbox" name="popular" value="1" checked={!!d.popular} /> show</label>
-              <button class="btn btn-sm btn-outline">Save</button>
-            </div>
-            <details class="dest-page-editor" open={!!d.page_enabled || undefined}>
-              <summary>Landing page <Pill s={d.page_enabled ? 'live' : 'off'} /> <a class="small" href={destinationPath(d.slug)} target="_blank">{d.page_enabled ? 'View' : 'Preview'} {destinationPath(d.slug)} ↗</a></summary>
-              <div class="stack-sm">
-                <label class="check"><input type="checkbox" name="page_enabled" value="1" checked={!!d.page_enabled} /> <strong>Page is live</strong> (shown to visitors and Google, added to the sitemap; the old search link for this destination redirects here)</label>
-                <div class="row wrap-row">
-                  {d.banner && <img class="thumb" src={mediaUrl(d.banner, 240)} alt="" />}
-                  <Field label="Banner photo (wide, at least 1600 px)"><input type="file" name="banner_upload" accept="image/*" /></Field>
-                  <Field label="Or banner URL"><input name="banner" value={d.banner ?? ''} placeholder="Empty: uses the destination image" class="w-md" /></Field>
-                </div>
-                <Field label="H1 heading"><input name="h1" value={d.h1 ?? ''} maxlength={90} placeholder={`Resorts & Stays in ${d.name}`} /></Field>
-                <Field label="Line under the heading"><input name="tagline" value={d.tagline ?? ''} maxlength={160} placeholder="e.g. Find your perfect hill-station getaway" /></Field>
-                <Field label="SEO title (about 50–60 characters)"><input name="seo_title" value={d.seo_title ?? ''} maxlength={70} placeholder={`Resorts & Stays in ${d.name} – handpicked stays`} /></Field>
-                <Field label="Meta description (about 140–160 characters)"><textarea name="seo_description" rows={2} maxlength={170}>{d.seo_description ?? ''}</textarea></Field>
-                <Field label="Short introduction (shown above the listings)"><textarea name="intro" rows={3} maxlength={600}>{d.intro ?? ''}</textarea></Field>
-                <Field label="Travel guide content (blank line = new paragraph; start a line with ## for a sub-heading)"><textarea name="content" rows={10} maxlength={12000}>{d.content ?? ''}</textarea></Field>
-                <Field label="FAQs (Q: question, then A: answer; up to 15)"><textarea name="faqs" rows={8}>{faqText(destinationFaqs(d))}</textarea></Field>
-                <p class="muted small">Use resort codes or public names only, never real resort names. Check that each FAQ answer is accurate: Google can show them in search results.</p>
-                <div><button class="btn btn-sm">Save landing page</button></div>
-              </div>
-            </details>
-          </form>
-        ))}
+        <p class="muted small">Click <strong>Edit</strong> to change a destination's photo and text, or its Google landing page (/destinations/name).</p>
+        <div class="table-wrap"><table class="table dest-table">
+          <thead><tr><th></th><th>Destination</th><th>On home page</th><th>Landing page</th><th></th></tr></thead>
+          <tbody>
+            {dests.map((d) => (
+              <tr>
+                <td><img class="thumb" src={mediaUrl(d.image, 120)} alt="" /></td>
+                <td><strong>{d.name}</strong>{d.blurb && <div class="muted small">{d.blurb}</div>}</td>
+                <td>{d.popular ? 'Shown' : <span class="muted">Hidden</span>}</td>
+                <td>{d.page_enabled ? <span class="pill pill-live">Live</span> : <span class="pill">Off</span>}</td>
+                <td class="right"><a class="btn btn-sm" href={`/admin/destinations/${d.id}`}>Edit</a></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
         <form method="post" action="/admin/destinations" class="row"><input name="name" placeholder="New destination" required /><button class="btn btn-sm">Add</button></form>
       </section>
     </div>
@@ -637,6 +617,49 @@ admin2Routes.post('/admin/destinations', requirePerm('manage_content'), async (c
   return c.redirect('/admin/content', 303)
 })
 
+admin2Routes.get('/admin/destinations/:id', requirePerm('manage_content'), async (c) => {
+  const d = await first<DestinationPage & { popular: number; sort: number }>(c.env, 'SELECT * FROM destinations WHERE id = ?', int(c.req.param('id')))
+  if (!d) return c.notFound()
+  return page(c, { title: `Destination: ${d.name}`, area: 'admin', active: 'content' }, (
+    <form method="post" action={`/admin/destinations/${d.id}`} enctype="multipart/form-data" class="stack-lg dest-edit">
+      <p><a href="/admin/content">← Website content</a></p>
+      <div class="row-between"><h1>{d.name}</h1><a class="btn btn-outline btn-sm" href={destinationPath(d.slug)} target="_blank">{d.page_enabled ? 'View page' : 'Preview page'} ↗</a></div>
+      <section class="card stack">
+        <h2>1. Home page tile</h2>
+        <div class="grid grid-2">
+          <Field label="Name"><input name="name" value={d.name} required maxlength={60} /></Field>
+          <Field label="Short line"><input name="blurb" value={d.blurb ?? ''} maxlength={200} placeholder="e.g. Tea hills and misty mornings" /></Field>
+          <Field label="Tile photo"><div class="row">{d.image && <img class="thumb" src={mediaUrl(d.image, 120)} alt="" />}<input type="file" name="upload" accept="image/*" /></div><input type="hidden" name="image" value={d.image ?? ''} /></Field>
+          <div class="row"><Field label="Order"><input type="number" name="sort" value={d.sort} class="w-sm" /></Field><label class="check"><input type="checkbox" name="popular" value="1" checked={!!d.popular} /> Show on home page</label></div>
+        </div>
+      </section>
+      <section class="card stack">
+        <h2>2. Landing page <span class="muted small">{destinationPath(d.slug)}</span></h2>
+        <label class="check dest-live"><input type="checkbox" name="page_enabled" value="1" checked={!!d.page_enabled} /> <span><strong>Page is live</strong><br /><span class="muted small">Visible to visitors and Google. Leave off while you prepare it, and use Preview to check.</span></span></label>
+        <Field label="Banner photo (wide, at least 1600 px)"><div class="row">{d.banner && <img class="thumb" src={mediaUrl(d.banner, 240)} alt="" />}<input type="file" name="banner_upload" accept="image/*" /></div><input type="hidden" name="banner" value={d.banner ?? ''} /></Field>
+        <div class="grid grid-2">
+          <Field label="Heading (H1)"><input name="h1" value={d.h1 ?? ''} maxlength={90} placeholder={`Resorts & Stays in ${d.name}`} /></Field>
+          <Field label="Line under the heading"><input name="tagline" value={d.tagline ?? ''} maxlength={160} placeholder="e.g. Find your perfect hill-station getaway" /></Field>
+        </div>
+        <Field label="Short introduction (above the listings)"><textarea name="intro" rows={3} maxlength={600}>{d.intro ?? ''}</textarea></Field>
+      </section>
+      <section class="card stack">
+        <h2>3. Google search result</h2>
+        <Field label="SEO title (50–60 characters)"><input name="seo_title" value={d.seo_title ?? ''} maxlength={70} placeholder={`Resorts & Stays in ${d.name} – handpicked stays`} /></Field>
+        <Field label="Meta description (140–160 characters)"><textarea name="seo_description" rows={2} maxlength={170}>{d.seo_description ?? ''}</textarea></Field>
+      </section>
+      <section class="card stack">
+        <h2>4. Travel guide and FAQs</h2>
+        <Field label="Travel guide"><textarea name="content" rows={10} maxlength={12000} placeholder={'## Best time to visit\nSeptember to March…\n\n## How to reach\n…'}>{d.content ?? ''}</textarea></Field>
+        <p class="muted small">Leave a blank line between paragraphs. Start a line with ## for a sub-heading.</p>
+        <Field label="FAQs"><textarea name="faqs" rows={8} placeholder={'Q: How far is Munnar from Kochi?\nA: About 130 km, a 4-hour drive.'}>{faqText(destinationFaqs(d))}</textarea></Field>
+        <p class="muted small">Write each question on a line starting Q: and its answer on the next line starting A: (up to 15). Use resort codes or public names only, never real resort names.</p>
+      </section>
+      <div class="sticky-actions"><button class="btn">Save</button></div>
+    </form>
+  ))
+})
+
 admin2Routes.post('/admin/destinations/:id', requirePerm('manage_content'), async (c) => {
   const body = await c.req.parseBody()
   let image = str(body.image as string, 500) || null
@@ -662,7 +685,7 @@ admin2Routes.post('/admin/destinations/:id', requirePerm('manage_content'), asyn
     await logActivity(c.env, c.get('user')!.id, 'destination.page_saved', 'destination', int(c.req.param('id')), { enabled: !!body.page_enabled, faqs: faqs.length })
   }
   await clearDestinationsCache(c.env)
-  return c.redirect('/admin/content', 303)
+  return 'h1' in body ? redirectMsg(c, `/admin/destinations/${int(c.req.param('id'))}`, { ok: 'Saved.' }) : c.redirect('/admin/content', 303)
 })
 
 // ---------- 46. Settings ----------
