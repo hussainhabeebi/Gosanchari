@@ -1,7 +1,7 @@
 // Search filters: parsing guest sentences without AI (fallback + pre-pass) and validating AI output.
 
 import { addDays, isDate, todayIST } from './util'
-import { STAY_TYPES } from './catalog'
+import { STAY_TYPES, THEMES } from './catalog'
 
 export const PROPERTY_TYPES = Object.keys(STAY_TYPES)
 export const FACILITIES: Record<string, string> = {
@@ -81,6 +81,8 @@ export interface SearchFilters {
   rating?: number
   pet?: boolean
   family?: boolean
+  /** A stay theme (THEMES key), e.g. honeymoon: used by the destination page categories. */
+  theme?: string
   sort?: Sort
 }
 
@@ -252,6 +254,7 @@ export function filtersFromQuery(q: Record<string, string | string[] | undefined
     rating: n('rating'),
     pet: one('pet') === '1' || undefined,
     family: one('family') === '1' || undefined,
+    theme: one('theme') && one('theme')! in THEMES ? one('theme') : undefined,
     sort: (SORTS as readonly string[]).includes(one('sort') ?? '') ? (one('sort') as Sort) : undefined,
   }
   if (f.checkIn && f.checkOut && f.checkOut <= f.checkIn) f.checkOut = undefined
@@ -276,6 +279,7 @@ export function filtersToParams(f: SearchFilters): URLSearchParams {
   if (f.rating) p.set('rating', String(f.rating))
   if (f.pet) p.set('pet', '1')
   if (f.family) p.set('family', '1')
+  if (f.theme) p.set('theme', f.theme)
   if (f.sort) p.set('sort', f.sort)
   return p
 }

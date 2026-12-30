@@ -650,6 +650,55 @@ code { overflow-wrap: anywhere; }
 @media(max-width:1000px) { .area-public .topnav { gap:15px; }.portal-dropdown { margin-left:0; }.area-public .results>.grid-3 { grid-template-columns:repeat(2,minmax(0,1fr)); }.stay-carousel .pcard { flex-basis:calc((100% - 16px)/2); }.reference-search { grid-template-columns:repeat(2,1fr);gap:15px; }.find-stay { grid-column:1/-1; }.hero-copy { min-height:220px; }.trust-strip { gap:15px; }.destination-hero h1 { font-size:64px; } }
 @media(max-width:650px) { .area-public .topbar-in { min-height:75px; }.area-public .topnav { background:#fff; }.nav-panel { position:static;box-shadow:none;width:100%; }.hero-copy { width:100%;padding-top:50px;min-height:255px; }.reference-hero { padding-top:75px;background:linear-gradient(#ffe8c780,#ffe8c7c9),url('/design/sunset.webp') center/cover; }.reference-hero h1 { font-size:40px; }.reference-hero h1 em { font-size:42px; }.reference-search { margin:15px 10px; }.reference-search>.field { padding:0 7px; }.trust-strip { display:grid;grid-template-columns:1fr 1fr;gap:10px; }.popular-stays h2 { font-size:27px; }.popular-stays .row-between { align-items:start;gap:10px; }.popular-stays .row-between .btn { font-size:11px; }.stay-carousel .pcard { flex-basis:85%; }.carousel-arrow { display:none; }.destination-hero .wrap { padding-left:16px; }.destination-hero h1 { font-size:56px; }.area-public .search-page { grid-template-columns:1fr; }.area-public .results>.grid-3 { grid-template-columns:1fr; }.trip-layout { grid-template-columns:1fr; }.trip-photo { display:none; }.trip-content { padding:20px; }.trip-actions { flex-direction:column; }.stay-dialog { width:94vw; }.dialog-close { right:0; }.embedded-stay .gallery { height:190px; } }
 @media(prefers-reduced-motion:no-preference) { [data-stay-track] { scroll-behavior:smooth; } }
+/* Destination landing pages (/destinations/<slug>): banner, quick search, stay categories, guide, FAQs. */
+.landing-hero { position:relative;overflow:hidden;background:#123524;color:#fff;padding:56px 0 0;min-height:330px; }
+.landing-hero-plain { background:linear-gradient(120deg,#123524,#2f6b45); }
+.landing-hero-bg { position:absolute;inset:0;width:100%;height:100%;object-fit:cover; }
+.landing-hero::after { content:'';position:absolute;inset:0;background:linear-gradient(90deg,#0b1f15d9 0%,#0b1f1599 45%,#0b1f1526 100%); }
+.landing-hero-in { position:relative;z-index:1;max-width:1180px; }
+.landing-hero h1 { font:700 clamp(30px,5vw,54px)/1.1 Georgia,serif;margin:0 0 10px;max-width:760px;color:#fff; }
+.landing-tagline { font-size:clamp(16px,2vw,21px);margin:0 0 26px;max-width:620px;color:#f1f5f2; }
+.landing-preview { display:inline-block;background:#fff3cd;color:#5c4400;border-radius:8px;padding:6px 12px;font-size:13px;margin:0 0 14px; }
+.landing-search { display:grid;grid-template-columns:1fr 1fr 120px auto;gap:10px;align-items:end;background:#fff;color:#1d2433;border-radius:14px;padding:14px;box-shadow:0 10px 30px #0003;max-width:900px;margin-bottom:-38px;position:relative;top:0; }
+.landing-search label { display:flex;flex-direction:column;font-size:12px;font-weight:600;gap:4px; }
+.landing-search input { width:100%; }
+.landing-search .btn { height:44px;padding:0 26px;background:#1f6b3a;border-color:#1f6b3a; }
+.landing-top { padding-top:62px; }
+.landing-cats { display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px; }
+.landing-cat { display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e3e8e4;border-radius:12px;overflow:hidden;color:#1d2433;text-decoration:none;min-height:72px;transition:box-shadow .15s; }
+.landing-cat:hover { box-shadow:0 6px 18px #17352420; }
+.landing-cat img { width:96px;height:72px;object-fit:cover;flex:none; }
+.landing-cat strong { display:block;font-size:14px;line-height:1.25; }
+.landing-cat small { color:#5f6b66;font-size:12px; }
+.landing-intro { max-width:860px;margin:18px 0 0;color:#38423e;line-height:1.6; }
+.landing-results-title { font:700 26px/1.2 Georgia,serif;margin:0 0 10px;color:#163d27; }
+.landing-results-title .muted { font:400 16px system-ui,sans-serif;margin-left:8px; }
+.landing-bottom { padding:10px 16px 50px;display:grid;gap:34px; }
+.landing-cta { display:flex;justify-content:space-between;align-items:center;gap:20px;background:#eef6ef;border-radius:16px;padding:22px 26px; }
+.landing-cta h2 { margin:0 0 6px;font-size:22px; }
+.landing-cta p { margin:0;color:#45514c; }
+.landing-cta-actions { display:flex;gap:10px;flex-wrap:wrap; }
+.landing-content { max-width:860px;line-height:1.7; }
+.landing-content h2,.landing-faqs h2 { font:700 26px/1.2 Georgia,serif;color:#163d27; }
+.landing-faqs { max-width:860px; }
+.landing-faqs details { border-bottom:1px solid #e3e8e4;padding:12px 0; }
+.landing-faqs summary { cursor:pointer;font-weight:600; }
+.landing-faqs details p { margin:8px 0 0;color:#38423e;line-height:1.6; }
+.landing-links { display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:22px;border-top:1px solid #e3e8e4;padding-top:24px; }
+.landing-links h3 { font-size:16px;margin:0 0 8px; }
+.landing-links ul { list-style:none;padding:0;margin:0;display:grid;gap:6px;font-size:14px; }
+@media(max-width:760px) {
+  .landing-hero { padding-top:34px;min-height:0; }
+  .landing-search { grid-template-columns:1fr 1fr;margin-bottom:-24px; }
+  .landing-search .btn { grid-column:1/-1;width:100%; }
+  .landing-top { padding-top:44px; }
+  .landing-cats { display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px; }
+  .landing-cat { flex:0 0 72%;scroll-snap-align:start; }
+  .landing-cta { flex-direction:column;align-items:flex-start;padding:18px; }
+  .landing-cta-actions,.landing-cta-actions .btn { width:100%; }
+  .landing-results-title { font-size:22px; }
+}
+
 @media(min-width:960px) { .embedded-stay .gallery { grid-template-rows:127px 127px; }.embedded-stay .booking-box { top:16px; } }
 
 /* The solo traveller campaign: route-specific moods, with readable page content. */

@@ -5,7 +5,10 @@ import { PolicyContent } from '../views/policy-content'
 import { AboutContent } from '../views/about-content'
 import { DEFAULT_ABOUT } from '../lib/settings'
 import { recommendedIds } from '../lib/recommended'
-import { matchingDestinations, publicDestinations } from '../lib/public-destinations'
+import { matchingDestinations, publicDestinations, type PublicDestination } from '../lib/public-destinations'
+import { catalogEntryFor, destinationFaqs, destinationPageBySlug, destinationPath, enabledDestinationPages, stayCategories, type DestinationPage } from '../lib/destination-pages'
+import { PUBLIC_POST_SQL } from '../lib/blog'
+import { LandingBottom, LandingTop, type LandingExtras } from '../views/destination-page'
 import { BALANCE_STATEMENT, QuotationPayment } from '../lib/quotation-payment'
 import { gstLabel, quotationInclusions } from '../lib/quotation-pricing'
 // Public pages (1–9) and the public quotation link (14).
@@ -25,7 +28,7 @@ import { propertyQA } from '../lib/assist'
 import { mediaUrl, verifyTurnstile } from '../lib/integrations'
 import { rateLimit } from '../lib/auth'
 import { priceStay } from '../lib/bookings'
-import type { NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, ReviewRow, RoomRow } from '../lib/types'
+import type { PropertyCard as PropertyCardRow, NearbyPlace, PhotoRow, PropertyRow, QuotationRow, QuoteOptionRow, ReviewRow, RoomRow } from '../lib/types'
 import { fmtDate, fmtShortDate, int, isDate, money, nightsBetween, normalizePhone, nowIso, parseJson, str, todayIST } from '../lib/util'
 import { clientIp, form, redirectMsg } from './helpers'
 import { createEnquiry } from '../lib/enquiries'
@@ -208,7 +211,60 @@ publicRoutes.get('/api/public/suggest', async (c) => {
 })
 
 // ---------- 2. Search results ----------
-publicRoutes.get('/search', async (c) => {
+publicRoutes.get('/search', (c) => searchPage(c))
+
+// Destination landing page: the same search with the destination fixed, plus editable SEO copy. Off until switched
+// on in Admin → Content (staff can preview it, noindex); a visitor to a page that is off goes to the normal search.
+publicRoutes.get('/destinations/:slug', async (c) => {
+  const slug = c.req.param('slug').toLowerCase()
+  const [row, catalog] = await Promise.all([destinationPageBySlug(c.env, slug), publicDestinations(c.env)])
+  const user = c.get('user')
+  const staff = !!user && user.role !== 'guest'
+  const entry = row ? catalogEntryFor(catalog, row.name) : undefined
+  if (!row || !entry || (!row.page_enabled && !staff)) {
+    if (!/^[a-z0-9-]{2,60}$/.test(slug)) return c.notFound()
+    // Not a page (yet): the normal search for that place, so menu links never break.
+    return c.redirect(`/search?destination=${encodeURIComponent(row?.name ?? slug.replace(/-/g, ' '))}`, 302)
+  }
+  if (c.req.path !== destinationPath(row.slug)) return c.redirect(destinationPath(row.slug) + new URL(c.req.url).search, 301)
+  // A different destination chosen in the filters: the normal search decides where it belongs.
+  if (c.req.query('destination') !== undefined) return c.redirect('/search' + new URL(c.req.url).search, 302)
+  return searchPage(c, { page: row, entry, preview: !row.page_enabled })
+})
+
+/** The switched-on destination page for a search destination label ("Munnar, Kerala"), if any. */
+async function landingFor(env: AppEnv['Bindings'], catalog: PublicDestination[], label: string): Promise<DestinationPage | undefined> {
+  return (await enabledDestinationPages(env)).find((d) => catalogEntryFor(catalog, d.name)?.label === label)
+}
+
+type Landing = { page: DestinationPage; entry: PublicDestination; preview: boolean }
+
+/** Live data for a destination page: every live stay there (count, categories, top rated), blog posts, other pages. */
+async function landingExtras(c: Context<AppEnv>, landing: Landing, f: SearchFilters, unfiltered: PropertyCardRow[] | undefined, aliases: string[], realNames: boolean): Promise<LandingExtras> {
+  const name = landing.page.name
+  const like = `%${name.replace(/[\\%_]/g, (m) => '\\' + m)}%`
+  const [rows, posts, others, settings] = await Promise.all([
+    unfiltered && unfiltered.length < 60 ? unfiltered : searchProperties(c.env, { destination: f.destination, sort: 'recommended' }, 300, false, aliases, realNames),
+    all<{ title: string; slug: string }>(c.env, `SELECT b.title, b.slug FROM blog_posts b WHERE ${PUBLIC_POST_SQL} AND (b.title LIKE ? ESCAPE '\\' OR b.excerpt LIKE ? ESCAPE '\\' OR b.content_html LIKE ? ESCAPE '\\') ORDER BY b.published_at DESC, b.id DESC LIMIT 4`, todayIST(), like, like, like),
+    enabledDestinationPages(c.env),
+    getSettings(c.env),
+  ])
+  return {
+    count: rows.length,
+    categories: stayCategories(rows),
+    top: rows.filter((r) => r.rating_count > 0).sort((a, b) => b.rating_avg - a.rating_avg || b.rating_count - a.rating_count).slice(0, 6),
+    posts,
+    others: others.filter((o) => o.id !== landing.page.id),
+    banner: landing.page.banner || landing.page.image,
+    faqs: destinationFaqs(landing.page),
+    whatsapp: settings.business.whatsapp,
+    packageBuilder: !!settings.package_builder?.enabled,
+    transform: !!settings.images_transform,
+    site: c.env.SITE_URL,
+  }
+}
+
+async function searchPage(c: Context<AppEnv>, landing?: Landing) {
   const exactLocation = canSeeRealNames(c.get('user'))
   const aiText = c.req.query('ai')?.trim().slice(0, 200)
   if (aiText && aiText !== '0') {
@@ -225,7 +281,17 @@ publicRoutes.get('/search', async (c) => {
   const f: SearchFilters = filtersFromQuery(flat)
   f.sort ??= 'recommended'
   const catalog = await publicDestinations(c.env)
-  const matches = f.destination ? matchingDestinations(catalog, f.destination) : []
+  if (landing) f.destination = landing.entry.label
+  const matches = landing ? [landing.entry] : f.destination ? matchingDestinations(catalog, f.destination) : []
+  // /search?destination=Munnar → its destination page (one URL for Google), keeping any other filters.
+  if (!landing && matches.length === 1 && q.destination) {
+    const target = await landingFor(c.env, catalog, matches[0].label)
+    if (target) {
+      const rest = new URL(c.req.url).searchParams
+      rest.delete('destination')
+      return c.redirect(destinationPath(target.slug) + (rest.size ? `?${rest}` : ''), 301)
+    }
+  }
   if (matches.length === 1) f.destination = matches[0].label
   // Anything else typed in the hero box (a resort name, a place, an address) searches by keyword.
   else if (f.destination && !matches.length) { f.kw = f.destination; f.destination = undefined }
@@ -242,12 +308,20 @@ publicRoutes.get('/search', async (c) => {
   if (c.req.query('children')) qs.set('children', String(Math.max(0, Math.min(20, int(c.req.query('children'))))))
   const view = c.req.query('view') === 'map' ? 'map' : 'list'
   const baseParams = filtersToParams(f)
+  // On a destination page, list links stay on its URL (the destination is part of the path).
+  const listBase = landing ? destinationPath(landing.page.slug) : '/search'
+  const listHref = (params: URLSearchParams) => {
+    const p = new URLSearchParams(params)
+    if (landing) p.delete('destination')
+    if (landing && p.get('sort') === 'recommended') p.delete('sort')
+    return p.size ? `${listBase}?${p}` : listBase
+  }
   const mapParams = new URLSearchParams(baseParams); mapParams.set('view', view === 'map' ? 'list' : 'map')
   // Each understood filter as a chip; tapping it removes just that filter.
   const without = (drop: (k: string, v: string) => boolean) => {
     const p = new URLSearchParams([...baseParams.entries()].filter(([k, v]) => !drop(k, v)))
     if (understood) p.set('understood', understood)
-    return `/search?${p}`
+    return listHref(p)
   }
   const chips: [string, string][] = [
     ...(f.kw ? [[`🔎 ${f.kw}`, without((k) => k === 'kw')] as [string, string]] : []),
@@ -259,6 +333,7 @@ publicRoutes.get('/search', async (c) => {
     ...(f.facilities ?? []).map((x) => [FACILITIES[x] ?? x, without((k, v) => k === 'facility' && v === x)] as [string, string]),
     ...(f.mealPlan ? [[MEAL_PLANS[f.mealPlan] ?? f.mealPlan, without((k) => k === 'meal')] as [string, string]] : []),
     ...(f.family ? [['Family-friendly', without((k) => k === 'family')] as [string, string]] : []),
+    ...(f.theme ? [[THEMES[f.theme] ?? f.theme, without((k) => k === 'theme')] as [string, string]] : []),
     ...(f.pet ? [['Pet-friendly', without((k) => k === 'pet')] as [string, string]] : []),
     // The free-text "vibe" only re-orders results; hide it when it just repeats a filter (e.g. "family").
     ...(f.q && !/^(?:(?:famil\w*|kids?|pool|budget)\s*)+$/i.test(f.q) ? [[`“${f.q}”`, without((k) => k === 'q')] as [string, string]] : []),
@@ -288,8 +363,17 @@ publicRoutes.get('/search', async (c) => {
   const filteredSearch = [...new URL(c.req.url).searchParams.keys()].some((k) => k !== 'destination')
   const canonicalSearch = new URL('/search', c.env.SITE_URL)
   if (f.destination) canonicalSearch.searchParams.set('destination', f.destination)
-  return page(c, { title: f.destination ? `Stays in ${f.destination}` : 'Find a stay', description: `Homestays, villas, resorts and houseboats${f.destination ? ' in ' + f.destination : ' in Kerala'}.`, canonical: filteredSearch ? undefined : canonicalSearch.href, noindex: filteredSearch, head: view === 'map' ? <LeafletHead /> : undefined }, (
-    <><section class="destination-hero"><div class="wrap"><span class="eyebrow">DESTINATION</span><h1>{f.destination || (f.kw ? `“${f.kw}”` : 'Kerala')}</h1><p>MISTY MOUNTAINS, ENDLESS MEMORIES</p></div></section><div class="wrap search-page">
+  const extra = landing ? await landingExtras(c, landing, f, filteredSearch ? undefined : results, aliases, exactLocation) : undefined
+  const meta = landing && extra ? {
+    title: landing.page.seo_title?.trim() || `Resorts & Stays in ${landing.page.name} – ${extra.count} Handpicked Stays`,
+    description: landing.page.seo_description?.trim() || `Compare ${extra.count} resorts, villas, cottages and homestays in ${landing.page.name}, Kerala. Check prices for your dates and enquire on WhatsApp.`,
+    // Filtered views and staff previews are not separate pages for Google.
+    canonical: filteredSearch || landing.preview ? undefined : new URL(listBase, c.env.SITE_URL).href,
+    noindex: filteredSearch || landing.preview,
+    image: extra.banner ? new URL(mediaUrl(extra.banner, 1200), c.env.SITE_URL).href : undefined,
+  } : { title: f.destination ? `Stays in ${f.destination}` : 'Find a stay', description: `Homestays, villas, resorts and houseboats${f.destination ? ' in ' + f.destination : ' in Kerala'}.`, canonical: filteredSearch ? undefined : canonicalSearch.href, noindex: filteredSearch }
+  return page(c, { ...meta, nav: landing ? 'stays' : undefined, hideJourneyBanner: !!landing, head: view === 'map' ? <LeafletHead /> : undefined }, (
+    <>{landing && extra ? <LandingTop landing={landing} extra={extra} f={f} /> : <section class="destination-hero"><div class="wrap"><span class="eyebrow">DESTINATION</span><h1>{f.destination || (f.kw ? `“${f.kw}”` : 'Kerala')}</h1><p>MISTY MOUNTAINS, ENDLESS MEMORIES</p></div></section>}<div class="wrap search-page">
       <input type="checkbox" id="filters-toggle" class="nav-toggle" />
       <aside class="filters">
         <label for="filters-toggle" class="filters-close">✕ Close</label>
@@ -324,7 +408,7 @@ publicRoutes.get('/search', async (c) => {
           {f.q && <input type="hidden" name="q" value={f.q} />}
           <input type="hidden" name="sort" value={f.sort} />
           <button class="btn">Apply filters</button>
-          <a href="/search" class="muted small">Clear all</a>
+          <a href={listBase} class="muted small">Clear all</a>
         </form>
       </aside>
 
@@ -338,7 +422,7 @@ publicRoutes.get('/search', async (c) => {
           <div class="filter-chips" aria-label="Your search">
             {understood && <span class="muted small">We understood:</span>}
             {chips.map(([label, href]) => <a class="chip chip-x" href={href} title="Remove">{label} <span aria-hidden="true">✕</span></a>)}
-            <a class="small" href="/search">Clear all</a>
+            <a class="small" href={listBase}>Clear all</a>
           </div>
         )}
         {!f.checkIn && results.length > 0 && (
@@ -350,6 +434,7 @@ publicRoutes.get('/search', async (c) => {
             <button class="btn btn-sm">Show prices</button>
           </form>
         )}
+        {landing && <h2 class="landing-results-title">Explore stays in {landing.page.name} <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'}</span></h2>}
         <div class="results-bar">
           <label for="filters-toggle" class="btn btn-sm btn-outline filters-open">Filters</label>
           <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'} · <a href="/stays">All stays A–Z</a></span>
@@ -357,7 +442,7 @@ publicRoutes.get('/search', async (c) => {
             {[...baseParams.entries()].filter(([k]) => k !== 'sort').map(([k, v]) => <input type="hidden" name={k} value={v} />)}
             <Select name="sort" value={f.sort} class="autosubmit" options={[['recommended', 'Recommended'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['rating', 'Rating'], ['newest', 'Newest']]} />
           </form>
-          <a class="btn btn-sm btn-outline" href={`/search?${mapParams}`}>{view === 'map' ? 'List view' : 'Map view'}</a>
+          <a class="btn btn-sm btn-outline" href={listHref(mapParams)}>{view === 'map' ? 'List view' : 'Map view'}</a>
         </div>
 
         {view === 'map' && (
@@ -392,9 +477,9 @@ publicRoutes.get('/search', async (c) => {
           </>
         )}
       </section>
-    </div></>
+    </div>{landing && extra && <LandingBottom landing={landing} extra={extra} />}</>
   ))
-})
+}
 
 /** A property by its real slug, its public slug, or its default public slug ("…-gs14") when none is saved. */
 function publicSeoTitle(p: PropertyRow): string {
@@ -930,6 +1015,10 @@ publicRoutes.get('/stays', async (c) => {
   const rows = await all<PropertyRow>(c.env, "SELECT id, name, slug, destination, type, stay_type, public_name, public_slug, star_category FROM properties WHERE status = 'live' ORDER BY destination, id")
   const groups = new Map<string, PropertyRow[]>()
   for (const r of rows) groups.set(r.destination, [...(groups.get(r.destination) ?? []), r])
+  // A destination with a live landing page links there; others link to the destination search.
+  const [catalog, pages] = await Promise.all([publicDestinations(c.env), enabledDestinationPages(c.env)])
+  const pageFor = (d: string) => pages.find((pg) => catalogEntryFor(catalog, pg.name)?.aliases.includes(d))
+  const groupHref = (d: string) => { const pg = pageFor(d); return pg ? destinationPath(pg.slug) : `/search?destination=${encodeURIComponent(d)}` }
   return page(c, { title: 'All stays in Kerala by destination', description: `Browse all ${rows.length} resorts, villas, homestays and houseboats on Go Sanchari, grouped by destination.` }, (
     <div class="wrap section stays-directory">
       <h1>All stays by destination</h1>
@@ -937,7 +1026,7 @@ publicRoutes.get('/stays', async (c) => {
       <nav class="filter-chips" aria-label="Destinations">{[...groups.keys()].map((d) => <a class="chip" href={`#${slugifyAnchor(d)}`}>{d} ({groups.get(d)!.length})</a>)}</nav>
       {[...groups.entries()].map(([d, list]) => (
         <section id={slugifyAnchor(d)} class="stack-sm">
-          <h2><a href={`/search?destination=${encodeURIComponent(d)}`}>Stays in {d}</a></h2>
+          <h2><a href={groupHref(d)}>Stays in {d}</a></h2>
           <ul class="stays-directory-list">
             {list.map((p) => <li><a href={`/stay/${encodeURIComponent(p.public_slug?.trim() || defaultPublicSlug(p))}`}>{p.public_name?.trim() || defaultPublicName(p)}</a> <span class="muted small">{stayTypeLabel(p)}</span></li>)}
           </ul>

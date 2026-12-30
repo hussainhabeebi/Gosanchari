@@ -11,8 +11,10 @@ export function analyticsPage(input: {
   const thanks = /^\/enquiry\/thanks\/[A-Za-z0-9-]{4,40}$/.test(input.path)
   // Filtered search results are noindex for Google Search, but they are still visits: counted as "/search".
   const search = input.path === '/search'
+  // Destination pages: filtered views are noindex but still visits, counted under the page's own path.
+  const destination = /^\/destinations\/[a-z0-9-]{2,60}$/.test(input.path)
   if (input.readiness !== GA4_READINESS || input.origin !== 'https://gosanchari.com' ||
-      input.area !== 'public' || input.authenticated || (input.noindex && !thanks && !search) || input.embedded || input.status !== 200) return
+      input.area !== 'public' || input.authenticated || (input.noindex && !thanks && !search && !destination) || input.embedded || input.status !== 200) return
   if (thanks) return /Google Analytics|GA4/i.test(input.policy) && /consent/i.test(input.policy) && !/policy is being updated/i.test(input.policy) ? '/enquiry/thanks' : undefined
   // This is a sanity check, not legal approval. The readiness flag attests to the manual review.
   if (!/Google Analytics|GA4/i.test(input.policy) || !/consent/i.test(input.policy) ||
@@ -27,6 +29,8 @@ export function analyticsPage(input: {
   if (/^\/stay\/[a-z0-9-]+$/.test(input.path)) return '/stay/property'
   // Blog posts are public, editor-chosen URLs (no user input), tracked one by one so each post's traffic shows.
   if (/^\/blog\/[a-z0-9-]{1,100}$/.test(input.path)) return input.path
+  // Destination pages are editor-made public URLs: each one tracked separately.
+  if (destination) return input.path
   return Object.hasOwn(pages, input.path) ? input.path : undefined
 }
 

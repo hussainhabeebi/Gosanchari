@@ -19,6 +19,7 @@ import { csvDownload, ExportButton, exportHref, wantsCsv, canExport } from '../l
 import { addDays, fmtDate, fmtDateTime, int, isDate, money, normalizePhone, parseJson, randomToken, slugify, str, toCsv, todayIST } from '../lib/util'
 import { form, pageNum, redirectMsg } from './helpers'
 import { clearDestinationsCache, destinations } from '../lib/properties'
+import { destinationFaqs, destinationPath, faqText, parseFaqText, type DestinationPage } from '../lib/destination-pages'
 import { MOODS, sceneSvg, type Mood } from '../views/moods'
 import { raw } from 'hono/html'
 import { geminiKey, maskKey, setGeminiKey, testGeminiKey } from '../lib/gemini'
@@ -501,7 +502,7 @@ admin2Routes.post('/admin/recommended-properties', staffAdminOnly, requirePerm('
 admin2Routes.get('/admin/content', requirePerm('manage_content'), async (c) => {
   const content = await getContent(c.env)
   const [dests, props, reviews] = await Promise.all([
-    all<{ id: number; name: string; image: string | null; blurb: string | null; popular: number; sort: number }>(c.env, 'SELECT * FROM destinations ORDER BY sort, name'),
+    all<DestinationPage & { popular: number; sort: number }>(c.env, 'SELECT * FROM destinations ORDER BY sort, name'),
     all<{ id: number; name: string; featured: number; status: string }>(c.env, "SELECT id, name, featured, status FROM properties WHERE status = 'live' ORDER BY name"),
     all<{ id: number; guest_name: string; rating: number; body: string; property_name: string }>(c.env, "SELECT r.id, r.guest_name, r.rating, r.body, p.name AS property_name FROM reviews r JOIN properties p ON p.id = r.property_id WHERE r.status = 'approved' AND r.rating >= 4 ORDER BY r.id DESC LIMIT 30"),
   ])
@@ -561,16 +562,39 @@ admin2Routes.get('/admin/content', requirePerm('manage_content'), async (c) => {
       </form>
       <section class="card stack">
         <h2>Popular destinations</h2>
+        <p class="muted small">Each destination can have its own Google landing page at /destinations/name (open "Landing page" to edit it). Listings, the stay count and the stay categories update automatically.</p>
         {dests.map((d) => (
-          <form method="post" action={`/admin/destinations/${d.id}`} enctype="multipart/form-data" class="row wrap-row dest-form">
-            <img class="thumb" src={mediaUrl(d.image, 120)} alt="" />
-            <input name="name" value={d.name} class="w-md" />
-            <input name="blurb" value={d.blurb ?? ''} placeholder="Short line" />
-            <input name="image" value={d.image ?? ''} placeholder="Image URL or upload →" class="w-md" />
-            <input type="file" name="upload" accept="image/*" />
-            <input type="number" name="sort" value={d.sort} class="w-sm" title="Order" />
-            <label class="check small"><input type="checkbox" name="popular" value="1" checked={!!d.popular} /> show</label>
-            <button class="btn btn-sm btn-outline">Save</button>
+          <form method="post" action={`/admin/destinations/${d.id}`} enctype="multipart/form-data" class="stack-sm dest-form">
+            <div class="row wrap-row">
+              <img class="thumb" src={mediaUrl(d.image, 120)} alt="" />
+              <input name="name" value={d.name} class="w-md" />
+              <input name="blurb" value={d.blurb ?? ''} placeholder="Short line" />
+              <input name="image" value={d.image ?? ''} placeholder="Image URL or upload →" class="w-md" />
+              <input type="file" name="upload" accept="image/*" />
+              <input type="number" name="sort" value={d.sort} class="w-sm" title="Order" />
+              <label class="check small"><input type="checkbox" name="popular" value="1" checked={!!d.popular} /> show</label>
+              <button class="btn btn-sm btn-outline">Save</button>
+            </div>
+            <details class="dest-page-editor" open={!!d.page_enabled || undefined}>
+              <summary>Landing page <Pill s={d.page_enabled ? 'live' : 'off'} /> <a class="small" href={destinationPath(d.slug)} target="_blank">{d.page_enabled ? 'View' : 'Preview'} {destinationPath(d.slug)} ↗</a></summary>
+              <div class="stack-sm">
+                <label class="check"><input type="checkbox" name="page_enabled" value="1" checked={!!d.page_enabled} /> <strong>Page is live</strong> (shown to visitors and Google, added to the sitemap; the old search link for this destination redirects here)</label>
+                <div class="row wrap-row">
+                  {d.banner && <img class="thumb" src={mediaUrl(d.banner, 240)} alt="" />}
+                  <Field label="Banner photo (wide, at least 1600 px)"><input type="file" name="banner_upload" accept="image/*" /></Field>
+                  <Field label="Or banner URL"><input name="banner" value={d.banner ?? ''} placeholder="Empty: uses the destination image" class="w-md" /></Field>
+                </div>
+                <Field label="H1 heading"><input name="h1" value={d.h1 ?? ''} maxlength={90} placeholder={`Resorts & Stays in ${d.name}`} /></Field>
+                <Field label="Line under the heading"><input name="tagline" value={d.tagline ?? ''} maxlength={160} placeholder="e.g. Find your perfect hill-station getaway" /></Field>
+                <Field label="SEO title (about 50–60 characters)"><input name="seo_title" value={d.seo_title ?? ''} maxlength={70} placeholder={`Resorts & Stays in ${d.name} – handpicked stays`} /></Field>
+                <Field label="Meta description (about 140–160 characters)"><textarea name="seo_description" rows={2} maxlength={170}>{d.seo_description ?? ''}</textarea></Field>
+                <Field label="Short introduction (shown above the listings)"><textarea name="intro" rows={3} maxlength={600}>{d.intro ?? ''}</textarea></Field>
+                <Field label="Travel guide content (blank line = new paragraph; start a line with ## for a sub-heading)"><textarea name="content" rows={10} maxlength={12000}>{d.content ?? ''}</textarea></Field>
+                <Field label="FAQs (Q: question, then A: answer; up to 15)"><textarea name="faqs" rows={8}>{faqText(destinationFaqs(d))}</textarea></Field>
+                <p class="muted small">Use resort codes or public names only, never real resort names. Check that each FAQ answer is accurate: Google can show them in search results.</p>
+                <div><button class="btn btn-sm">Save landing page</button></div>
+              </div>
+            </details>
           </form>
         ))}
         <form method="post" action="/admin/destinations" class="row"><input name="name" placeholder="New destination" required /><button class="btn btn-sm">Add</button></form>
@@ -622,6 +646,21 @@ admin2Routes.post('/admin/destinations/:id', requirePerm('manage_content'), asyn
     await c.env.MEDIA.put(image, await up.arrayBuffer(), { httpMetadata: { contentType: up.type } })
   }
   await run(c.env, 'UPDATE destinations SET name = ?, blurb = ?, image = ?, sort = ?, popular = ? WHERE id = ?', str(body.name as string, 60), str(body.blurb as string, 200) || null, image, int(body.sort as string), body.popular ? 1 : 0, int(c.req.param('id')))
+  // Landing page fields (only when the form has them, so older forms cannot clear them).
+  if ('h1' in body) {
+    const text = (k: string, max: number) => str(body[k] as string, max) || null
+    let banner = text('banner', 500)
+    const bup = body.banner_upload
+    if (bup instanceof File && bup.size > 0 && bup.size < 10 * 1024 * 1024 && bup.type.startsWith('image/')) {
+      banner = `destinations/${crypto.randomUUID()}.${bup.type.split('/')[1]}`
+      await c.env.MEDIA.put(banner, await bup.arrayBuffer(), { httpMetadata: { contentType: bup.type } })
+    }
+    const content = typeof body.content === 'string' ? body.content.replace(/\r\n/g, '\n').trim().slice(0, 12000) || null : null
+    const faqs = parseFaqText(body.faqs as string)
+    await run(c.env, `UPDATE destinations SET page_enabled = ?, banner = ?, h1 = ?, tagline = ?, seo_title = ?, seo_description = ?, intro = ?, content = ?, faqs = ?, page_updated_at = datetime('now') WHERE id = ?`,
+      body.page_enabled ? 1 : 0, banner, text('h1', 90), text('tagline', 160), text('seo_title', 70), text('seo_description', 170), text('intro', 600), content, JSON.stringify(faqs), int(c.req.param('id')))
+    await logActivity(c.env, c.get('user')!.id, 'destination.page_saved', 'destination', int(c.req.param('id')), { enabled: !!body.page_enabled, faqs: faqs.length })
+  }
   await clearDestinationsCache(c.env)
   return c.redirect('/admin/content', 303)
 })

@@ -7,7 +7,7 @@
   const id = 'G-GKM3ZDK7XT';
   const paths = ['/', '/search', '/offers', '/about', '/contact', '/policies/privacy', '/policies/terms', '/policies/cancellation', '/stay/property', '/blog', '/plan', '/enquiry/thanks', '/stays'];
   const path = root.dataset.page;
-  if (location.origin !== 'https://gosanchari.com' || !(paths.includes(path) || /^\/blog\/[a-z0-9-]{1,100}$/.test(path))) return;
+  if (location.origin !== 'https://gosanchari.com' || !(paths.includes(path) || /^\/blog\/[a-z0-9-]{1,100}$/.test(path) || /^\/destinations\/[a-z0-9-]{2,60}$/.test(path))) return;
   // Enquiry thank-you page: one generate_lead with a fixed channel name (never the enquiry number or form data).
   const leads = ['enquiry_form', 'property_page', 'blog', 'package_builder', 'chat'];
   const lead = path === '/enquiry/thanks' && leads.includes(root.dataset.lead) ? root.dataset.lead : null;
@@ -171,7 +171,7 @@
     const link = typeof event.target?.closest === 'function' && event.target.closest('a[href*="wa.me/"]');
     if (!link || !send || !/wa\.me\/\d{8,15}(?:[?/]|$)/.test(link.href)) return;
     const where = link.dataset.wa || (link.classList.contains('wa-float') ? 'need_help' : link.closest('header') ? 'header'
-      : pageNames[path] || (path.startsWith('/blog/') ? 'blog' : path.slice(1).replace(/\//g, '_')));
+      : pageNames[path] || (path.startsWith('/blog/') ? 'blog' : path.startsWith('/destinations/') ? 'destination_page' : path.slice(1).replace(/\//g, '_')));
     send('whatsapp_click', { wa_location: where, page_category: path });
   }, true);
 })();
