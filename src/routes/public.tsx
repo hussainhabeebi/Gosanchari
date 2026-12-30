@@ -334,6 +334,7 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
     ...(f.mealPlan ? [[MEAL_PLANS[f.mealPlan] ?? f.mealPlan, without((k) => k === 'meal')] as [string, string]] : []),
     ...(f.family ? [['Family-friendly', without((k) => k === 'family')] as [string, string]] : []),
     ...(f.theme ? [[THEMES[f.theme] ?? f.theme, without((k) => k === 'theme')] as [string, string]] : []),
+    ...(f.privatePool ? [['Private pool', without((k) => k === 'private_pool')] as [string, string]] : []),
     ...(f.pet ? [['Pet-friendly', without((k) => k === 'pet')] as [string, string]] : []),
     // The free-text "vibe" only re-orders results; hide it when it just repeats a filter (e.g. "family").
     ...(f.q && !/^(?:(?:famil\w*|kids?|pool|budget)\s*)+$/i.test(f.q) ? [[`“${f.q}”`, without((k) => k === 'q')] as [string, string]] : []),
@@ -353,7 +354,7 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
       ...(f.facilities ?? []).filter((x) => fac.includes(x)).map((x) => FACILITIES[x] ?? x),
       ...(f.types?.length && f.types.includes(p.type) ? [STAY_TYPES[p.type] ?? p.type] : []),
       ...(f.priceMax && price && price <= f.priceMax ? [`Under ${money(f.priceMax)}`] : []),
-      ...(f.checkIn && p.stay_price ? ['Free on your dates'] : []),
+      ...(f.checkIn && p.stay_price ? ['Rates for your dates'] : []),
       ...(p.rating_avg >= 4.5 ? [`Rated ${p.rating_avg.toFixed(1)}★`] : []),
     ].slice(0, 4)
   }
@@ -428,10 +429,10 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
         {!f.checkIn && results.length > 0 && (
           <form method="get" action="/search" class="add-dates">
             {[...baseParams.entries()].filter(([k]) => k !== 'checkIn' && k !== 'checkOut').map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-            <span class="small"><strong>Add your dates</strong> to see exact prices and free rooms:</span>
+            <span class="small"><strong>Add your dates</strong> to check rates and request availability:</span>
             <input type="date" name="checkIn" min={todayIST()} required aria-label="Check-in" />
             <input type="date" name="checkOut" min={todayIST()} required aria-label="Check-out" />
-            <button class="btn btn-sm">Show prices</button>
+            <button class="btn btn-sm">Check rates</button>
           </form>
         )}
         {landing && <h2 class="landing-results-title">Explore stays in {landing.page.name} <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'}</span></h2>}

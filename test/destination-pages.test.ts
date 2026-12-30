@@ -125,13 +125,30 @@ describe('destination landing pages', () => {
 describe('destination page helpers', () => {
   it('builds stay categories from the listed stays only (never a category that is every stay or none)', () => {
     const row = (o: any) => ({ facilities: '[]', themes: '[]', type: 'resort', from_price: 6000, rating_avg: 4, photo: 'p.jpg', pet_friendly: 0, ...o })
-    const cats = stayCategories([row({ facilities: '["pool"]', photo: 'pool.jpg' }), row({ themes: '["honeymoon"]', from_price: 3000 }), row({ type: 'villa' })] as any)
-    expect(cats.map((c) => [c.key, c.count])).toEqual([['pool', 1], ['honeymoon', 1], ['budget', 1], ['villa', 1], ['resort', 2]])
-    expect(cats[0]).toMatchObject({ query: 'facility=pool', photo: 'pool.jpg' })
+    const cats = stayCategories([row({ facilities: '["pool"]', photo: 'pool.jpg' }), row({ themes: '["honeymoon"]', from_price: 3000 }), row({ type: 'villa' }), row({ private_pool: 1, family_friendly: 1, photo: 'pp.jpg' })] as any)
+    expect(cats.map((c) => [c.key, c.count])).toEqual([['private_pool', 1], ['honeymoon', 1], ['family', 1], ['budget', 1], ['pool', 1], ['villa', 1]])
+    expect(cats[0]).toMatchObject({ label: 'Private Pool Villas', query: 'private_pool=1', photo: 'pp.jpg' })
+    expect(cats[3].note).toBe('under ₹4,000')
+    // A stay type that is every stay is not a useful category.
+    expect(stayCategories([row({}), row({}), row({})] as any).map((c) => c.key)).not.toContain('resort')
   })
 
   it('parses FAQ text and guide content safely', () => {
     expect(parseFaqText('Q: One?\nA: Yes.\nmore\nQ: Two?\nA: No.')).toEqual([{ q: 'One?', a: 'Yes. more' }, { q: 'Two?', a: 'No.' }])
     expect(contentBlocks('## Heading\nText <b>x</b>\n\nNext')).toEqual([{ h: 'Heading' }, { p: 'Text <b>x</b>' }, { p: 'Next' }])
+  })
+})
+
+describe('destination page search wording and private pool filter', () => {
+  it('filters stays with a private-pool room and never promises live availability', async () => {
+    const f = appFixture()
+    const room = f.db.prepare("SELECT r.id, p.id AS pid, p.destination FROM rooms r JOIN properties p ON p.id = r.property_id WHERE p.status = 'live' AND r.active = 1 ORDER BY p.id LIMIT 1").get() as any
+    f.db.prepare(`UPDATE rooms SET facilities = '["private_pool"]' WHERE id = ?`).run(room.id)
+    const html = await (await f.req('/search?private_pool=1')).text()
+    expect(html).toContain('Private pool')
+    expect(html).toContain('>1 stay · ')
+    const all = await (await f.req('/search')).text()
+    expect(all).toContain('to check rates and request availability')
+    expect(all).not.toContain('free rooms')
   })
 })

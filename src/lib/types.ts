@@ -336,6 +336,8 @@ export interface PropertyCard {
   pet_friendly: number
   family_friendly: number
   themes?: string
+  /** 1 when an active room has a private pool. */
+  private_pool?: number | null
   created_at: string
   /** Filled when dates are given: average nightly price for the cheapest available room. */
   stay_price?: number

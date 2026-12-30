@@ -83,6 +83,8 @@ export interface SearchFilters {
   family?: boolean
   /** A stay theme (THEMES key), e.g. honeymoon: used by the destination page categories. */
   theme?: string
+  /** At least one room with a private pool (room amenity private_pool). */
+  privatePool?: boolean
   sort?: Sort
 }
 
@@ -255,6 +257,7 @@ export function filtersFromQuery(q: Record<string, string | string[] | undefined
     pet: one('pet') === '1' || undefined,
     family: one('family') === '1' || undefined,
     theme: one('theme') && one('theme')! in THEMES ? one('theme') : undefined,
+    privatePool: one('private_pool') === '1' || undefined,
     sort: (SORTS as readonly string[]).includes(one('sort') ?? '') ? (one('sort') as Sort) : undefined,
   }
   if (f.checkIn && f.checkOut && f.checkOut <= f.checkIn) f.checkOut = undefined
@@ -280,6 +283,7 @@ export function filtersToParams(f: SearchFilters): URLSearchParams {
   if (f.pet) p.set('pet', '1')
   if (f.family) p.set('family', '1')
   if (f.theme) p.set('theme', f.theme)
+  if (f.privatePool) p.set('private_pool', '1')
   if (f.sort) p.set('sort', f.sort)
   return p
 }

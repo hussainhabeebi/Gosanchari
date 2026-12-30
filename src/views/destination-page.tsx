@@ -51,8 +51,8 @@ export const LandingTop: FC<Props & { f: SearchFilters }> = ({ landing: { page, 
           <nav class="landing-cats" aria-label={`Popular stay types in ${page.name}`}>
             {extra.categories.slice(0, 6).map((cat) => (
               <a class="landing-cat" href={`${path}?${cat.query}`}>
-                <img src={mediaUrl(cat.photo, 300, extra.transform)} alt="" loading="lazy" width="96" height="72" />
-                <span><strong>{cat.label}</strong><small>{cat.count} stay{cat.count === 1 ? '' : 's'}</small></span>
+                <img src={mediaUrl(cat.photo, 400, extra.transform)} alt="" loading="lazy" width="400" height="300" />
+                <span><strong>{cat.label}</strong><small>{cat.count} stay{cat.count === 1 ? '' : 's'}{cat.note ? ` · ${cat.note}` : ''}</small></span>
               </a>
             ))}
           </nav>

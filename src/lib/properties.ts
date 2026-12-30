@@ -14,6 +14,7 @@ import { addDays, eachNight, nightsBetween, nowIso, parseJson, sha256Hex, todayI
 const CARD_SQL = `
 SELECT p.id, p.slug, p.name, COALESCE(p.stay_type, p.type) AS type, p.destination, p.rating_avg, p.rating_count, p.facilities, p.meal_plans, p.rate_meal_plan,
        p.lat, p.lng, p.featured, p.pet_friendly, p.family_friendly, p.themes, p.created_at,
+       (SELECT 1 FROM rooms r, json_each(r.facilities) j WHERE r.property_id = p.id AND r.active = 1 AND j.value = 'private_pool' LIMIT 1) AS private_pool,
        (SELECT MIN(base_rate) FROM rooms r WHERE r.property_id = p.id AND r.active = 1) AS from_price,
        (SELECT COALESCE(SUM(capacity * units), 0) FROM rooms r WHERE r.property_id = p.id AND r.active = 1) AS max_guests,
        (SELECT COALESCE(SUM(units), 0) FROM rooms r WHERE r.property_id = p.id AND r.active = 1) AS total_rooms,
@@ -115,6 +116,7 @@ export async function searchProperties(env: Env, f: SearchFilters, limit = 60, s
   if (f.rating) { where.push('p.rating_avg >= ?'); binds.push(f.rating) }
   if (f.pet) where.push("(p.pet_friendly = 1 OR EXISTS (SELECT 1 FROM json_each(p.themes) j WHERE j.value = 'pet'))")
   if (f.family) where.push("(p.family_friendly = 1 OR EXISTS (SELECT 1 FROM json_each(p.themes) j WHERE j.value = 'family'))")
+  if (f.privatePool) where.push("EXISTS (SELECT 1 FROM rooms r, json_each(r.facilities) j WHERE r.property_id = p.id AND r.active = 1 AND j.value = 'private_pool')")
   if (f.theme) { where.push('EXISTS (SELECT 1 FROM json_each(p.themes) j WHERE j.value = ?)'); binds.push(f.theme) }
   for (const fac of f.facilities ?? []) {
     where.push('EXISTS (SELECT 1 FROM json_each(p.facilities) j WHERE j.value = ?)')

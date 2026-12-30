@@ -87,29 +87,33 @@ export interface StayCategory {
   query: string
   count: number
   photo: string | null
+  /** Extra detail under the count, e.g. the budget limit. */
+  note?: string
 }
 
 /** Stay categories with at least one live stay, counted from the same rows the search shows. */
 export function stayCategories(rows: PropertyCard[], budget = 4000): StayCategory[] {
   const has = (r: PropertyCard, field: 'facilities' | 'themes', v: string) => parseJson<string[]>((r as any)[field], []).includes(v)
   const theme = (r: PropertyCard, v: string) => has(r, 'themes', v)
-  const defs: { key: string; label: string; query: string; test: (r: PropertyCard) => boolean }[] = [
-    { key: 'pool', label: 'Pool stays', query: 'facility=pool', test: (r) => has(r, 'facilities', 'pool') },
-    { key: 'honeymoon', label: 'Honeymoon stays', query: 'theme=honeymoon', test: (r) => theme(r, 'honeymoon') },
-    { key: 'family', label: 'Family stays', query: 'theme=family', test: (r) => theme(r, 'family') },
-    { key: 'budget', label: `Budget stays (under ₹${budget.toLocaleString('en-IN')})`, query: `priceMax=${budget}`, test: (r) => r.from_price > 0 && r.from_price <= budget },
-    { key: 'luxury', label: 'Luxury stays', query: 'theme=luxury', test: (r) => theme(r, 'luxury') },
-    { key: 'nature', label: 'Nature & plantation stays', query: 'theme=nature', test: (r) => theme(r, 'nature') },
-    { key: 'villa', label: 'Villas', query: 'type=villa', test: (r) => r.type === 'villa' },
-    { key: 'cottage', label: 'Cottages', query: 'type=cottage', test: (r) => r.type === 'cottage' },
-    { key: 'homestay', label: 'Homestays', query: 'type=homestay', test: (r) => r.type === 'homestay' },
-    { key: 'resort', label: 'Resorts', query: 'type=resort', test: (r) => r.type === 'resort' },
-    { key: 'pet', label: 'Pet-friendly stays', query: 'pet=1', test: (r) => r.pet_friendly === 1 || theme(r, 'pet') },
+  // In priority order: the page shows the first six that have stays.
+  const defs: { key: string; label: string; query: string; test: (r: PropertyCard) => boolean; type?: boolean; note?: string }[] = [
+    { key: 'private_pool', label: 'Private Pool Villas', query: 'private_pool=1', test: (r) => r.private_pool === 1 },
+    { key: 'honeymoon', label: 'Honeymoon Stays', query: 'theme=honeymoon', test: (r) => theme(r, 'honeymoon') },
+    // The same rule as the search's "Family-friendly" filter, so the count matches the list it opens.
+    { key: 'family', label: 'Family Stays', query: 'family=1', test: (r) => r.family_friendly === 1 || theme(r, 'family') },
+    { key: 'budget', label: 'Budget Stays', query: `priceMax=${budget}`, test: (r) => r.from_price > 0 && r.from_price <= budget, note: `under ₹${budget.toLocaleString('en-IN')}` },
+    { key: 'nature', label: 'Nature & Plantation Stays', query: 'theme=nature', test: (r) => theme(r, 'nature') },
+    { key: 'luxury', label: 'Luxury Stays', query: 'theme=luxury', test: (r) => theme(r, 'luxury') },
+    { key: 'pool', label: 'Stays with a Pool', query: 'facility=pool', test: (r) => has(r, 'facilities', 'pool') },
+    { key: 'villa', label: 'Villas', query: 'type=villa', test: (r) => r.type === 'villa', type: true },
+    { key: 'cottage', label: 'Cottages', query: 'type=cottage', test: (r) => r.type === 'cottage', type: true },
+    { key: 'homestay', label: 'Homestays', query: 'type=homestay', test: (r) => r.type === 'homestay', type: true },
+    { key: 'pet', label: 'Pet-friendly Stays', query: 'pet=1', test: (r) => r.pet_friendly === 1 || theme(r, 'pet') },
   ]
   return defs.map((d) => {
     const hits = rows.filter(d.test)
     // The tile photo is the best-rated matching stay's cover (never a name).
     const best = [...hits].sort((a, b) => (b.rating_avg || 0) - (a.rating_avg || 0)).find((r) => r.photo)
-    return { key: d.key, label: d.label, query: d.query, count: hits.length, photo: best?.photo ?? null }
-  }).filter((c) => c.count > 0 && (c.count < rows.length || rows.length <= 2))
+    return { key: d.key, label: d.label, query: d.query, count: hits.length, photo: best?.photo ?? null, type: d.type, note: d.note }
+  }).filter((c) => c.count > 0 && !(c.type && c.count === rows.length && rows.length > 2)).map(({ type: _t, ...c }) => c)
 }
