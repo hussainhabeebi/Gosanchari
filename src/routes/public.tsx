@@ -284,13 +284,28 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
   if (landing) f.destination = landing.entry.label
   const matches = landing ? [landing.entry] : f.destination ? matchingDestinations(catalog, f.destination) : []
   // /search?destination=Munnar → its destination page (one URL for Google), keeping any other filters.
+  // The filter form sends every field (empty ones too, and its simple "with"/"pool" choices): continue on a clean
+  // URL with only the filters actually set.
+  const raw = new URL(c.req.url).searchParams
+  const clean = () => {
+    const p = filtersToParams({ ...f, destination: matches.length === 1 ? matches[0].label : f.destination })
+    if (p.get('sort') === 'recommended') p.delete('sort')
+    for (const k of ['view', 'understood', 'children']) { const v = raw.get(k); if (v) p.set(k, v) }
+    return p
+  }
   if (!landing && matches.length === 1 && q.destination) {
     const target = await landingFor(c.env, catalog, matches[0].label)
     if (target) {
-      const rest = new URL(c.req.url).searchParams
+      const rest = clean()
       rest.delete('destination')
       return c.redirect(destinationPath(target.slug) + (rest.size ? `?${rest}` : ''), 301)
     }
+  }
+  if ([...raw].some(([k, v]) => v === '' || k === 'with' || k === 'pool')) {
+    const p = clean()
+    if (landing) p.delete('destination')
+    const base = landing ? destinationPath(landing.page.slug) : '/search'
+    return c.redirect(p.size ? `${base}?${p}` : base, 302)
   }
   if (matches.length === 1) f.destination = matches[0].label
   // Anything else typed in the hero box (a resort name, a place, an address) searches by keyword.
@@ -375,41 +390,70 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
   } : { title: f.destination ? `Stays in ${f.destination}` : 'Find a stay', description: `Homestays, villas, resorts and houseboats${f.destination ? ' in ' + f.destination : ' in Kerala'}.`, canonical: filteredSearch ? undefined : canonicalSearch.href, noindex: filteredSearch }
   return page(c, { ...meta, nav: landing ? 'stays' : undefined, hideJourneyBanner: !!landing, head: view === 'map' ? <LeafletHead /> : undefined }, (
     <>{landing && extra ? <LandingTop landing={landing} extra={extra} f={f} /> : <section class="destination-hero"><div class="wrap"><span class="eyebrow">DESTINATION</span><h1>{f.destination || (f.kw ? `“${f.kw}”` : 'Kerala')}</h1><p>MISTY MOUNTAINS, ENDLESS MEMORIES</p></div></section>}<div class="wrap search-page">
+      {!landing && (
+        <div class="search-bar" role="search">
+          <label class="sb-field sb-dest"><span>Destination</span>
+            <select name="destination" form="search-form">{[['', 'Anywhere in Kerala'] as [string, string], ...dests.map((d) => [d, d] as [string, string])].map(([v, l]) => <option value={v} selected={v === (f.destination ?? '')}>{l}</option>)}</select>
+          </label>
+          <label class="sb-field"><span>Check-in</span><input type="date" name="checkIn" form="search-form" value={f.checkIn} min={todayIST()} /></label>
+          <label class="sb-field"><span>Check-out</span><input type="date" name="checkOut" form="search-form" value={f.checkOut} min={todayIST()} /></label>
+          <label class="sb-field sb-small"><span>Guests</span><input type="number" name="guests" form="search-form" min="1" max="40" value={f.guests ?? ''} placeholder="2" /></label>
+          <label class="sb-field sb-small"><span>Rooms</span><input type="number" name="rooms" form="search-form" min="1" max="20" value={f.rooms ?? ''} placeholder="1" /></label>
+          <button class="btn sb-go" form="search-form">Find stays</button>
+        </div>
+      )}
       <input type="checkbox" id="filters-toggle" class="nav-toggle" />
-      <aside class="filters">
-        <label for="filters-toggle" class="filters-close">✕ Close</label>
-        <form method="get" action="/search" class="stack">
-          <h3>Filter by</h3>
-          <Field label="Search"><input type="search" name="kw" value={f.kw ?? ''} maxlength={80} placeholder="Resort name or place" /></Field>
-          <Field label="Location">
-            <Select name="destination" value={f.destination} options={[['', 'Anywhere in Kerala'], ...dests.map((d) => [d, d] as [string, string])]} />
-          </Field>
-          <div class="row">
-            <Field label="Check-in"><input type="date" name="checkIn" value={f.checkIn} min={todayIST()} /></Field>
-            <Field label="Check-out"><input type="date" name="checkOut" value={f.checkOut} min={todayIST()} /></Field>
-          </div>
-          <div class="row">
-            <Field label="Guests"><input type="number" name="guests" min="1" max="40" value={f.guests ?? ''} /></Field>
-            <Field label="Rooms"><input type="number" name="rooms" min="1" max="20" value={f.rooms ?? ''} /></Field>
-          </div>
-          <div class="row">
-            <Field label="Min ₹/night"><input type="number" name="priceMin" min="0" step="500" value={f.priceMin ?? ''} /></Field>
-            <Field label="Max ₹/night"><input type="number" name="priceMax" min="0" step="500" value={f.priceMax ?? ''} /></Field>
-          </div>
-          <fieldset><legend>Property type</legend>
-            {PROPERTY_TYPES.map((t) => <label class="check"><input type="checkbox" name="type" value={t} checked={f.types?.includes(t)} /> {STAY_TYPES[t]}</label>)}
+      <aside class="filters filter-panel">
+        <form method="get" action="/search" id="search-form">
+          <div class="fp-head"><h3>Filters</h3><a href={listBase} class="small">Clear all</a><label for="filters-toggle" class="filters-close" aria-label="Close filters">✕</label></div>
+          {landing && <>
+            <input type="hidden" name="destination" value={f.destination} />
+            {f.checkIn && <input type="hidden" name="checkIn" value={f.checkIn} />}
+            {f.checkOut && <input type="hidden" name="checkOut" value={f.checkOut} />}
+            {f.guests && <input type="hidden" name="guests" value={String(f.guests)} />}
+            {f.rooms && <input type="hidden" name="rooms" value={String(f.rooms)} />}
+          </>}
+          <fieldset class="fp-group"><legend>Budget per night</legend>
+            <div class="fp-budget">
+              <label><span>Min ₹</span><input type="number" name="priceMin" min="0" step="500" value={f.priceMin ?? ''} placeholder="1,000" /></label>
+              <span aria-hidden="true">–</span>
+              <label><span>Max ₹</span><input type="number" name="priceMax" min="0" step="500" value={f.priceMax ?? ''} placeholder="15,000" /></label>
+            </div>
           </fieldset>
-          <fieldset><legend>Facilities</legend>
-            {['pool', 'wifi', 'parking', 'ac', 'kitchen', 'ground_floor'].map((k) => <label class="check"><input type="checkbox" name="facility" value={k} checked={f.facilities?.includes(k)} /> {FACILITIES[k]}</label>)}
+          <label class="fp-group"><span class="fp-label">Stay type</span>
+            <Select name="type" value={f.types?.[0]} options={[['', 'Any stay'], ...PROPERTY_TYPES.map((t) => [t, STAY_TYPES[t]] as [string, string])]} />
+          </label>
+          <fieldset class="fp-group"><legend>Travelling with</legend>
+            <div class="fp-chips">
+              {([['', 'Any', !f.family && f.theme !== 'honeymoon' && f.theme !== 'friends'], ['couple', 'Couple', f.theme === 'honeymoon'], ['family', 'Family', !!f.family], ['friends', 'Friends', f.theme === 'friends'], ['group', 'Group', false]] as [string, string, boolean][]).map(([v, l, on]) => (
+                <label class="fp-chip"><input type="radio" name="with" value={v} checked={on} /><span>{l}</span></label>
+              ))}
+            </div>
           </fieldset>
-          <Field label="Meal plan"><Select name="meal" value={f.mealPlan} options={[['', 'Any'], ...Object.entries(MEAL_PLANS)]} /></Field>
-          <Field label="Rating"><Select name="rating" value={f.rating} options={[['', 'Any'], [4, '4★ & above'], [3, '3★ & above']]} /></Field>
-          <label class="check"><input type="checkbox" name="pet" value="1" checked={f.pet} /> Pet-friendly</label>
-          <label class="check"><input type="checkbox" name="family" value="1" checked={f.family} /> Family-friendly</label>
+          <fieldset class="fp-group"><legend>Pool</legend>
+            <div class="fp-chips">
+              {([['', 'Any', !f.privatePool && !f.facilities?.includes('pool')], ['private', 'Private', !!f.privatePool], ['shared', 'Shared', !f.privatePool && !!f.facilities?.includes('pool')]] as [string, string, boolean][]).map(([v, l, on]) => (
+                <label class="fp-chip"><input type="radio" name="pool" value={v} checked={on} /><span>{l}</span></label>
+              ))}
+            </div>
+          </fieldset>
+          <details class="fp-more" open={!!(f.kw || f.mealPlan || f.rating || f.pet || f.facilities?.some((x) => x !== 'pool')) || undefined}>
+            <summary>More filters</summary>
+            <div class="fp-more-body">
+              <label class="fp-group"><span class="fp-label">Resort name or code</span><input type="search" name="kw" value={f.kw ?? ''} maxlength={80} placeholder="e.g. GS-057" /></label>
+              <fieldset class="fp-group"><legend>Facilities</legend>
+                <div class="fp-checks">{['wifi', 'parking', 'ac', 'kitchen', 'ground_floor'].map((k) => <label class="check"><input type="checkbox" name="facility" value={k} checked={f.facilities?.includes(k)} /> {FACILITIES[k]}</label>)}</div>
+              </fieldset>
+              <label class="fp-group"><span class="fp-label">Meal plan</span><Select name="meal" value={f.mealPlan} options={[['', 'Any'], ...Object.entries(MEAL_PLANS)]} /></label>
+              <label class="fp-group"><span class="fp-label">Guest rating</span><Select name="rating" value={f.rating} options={[['', 'Any'], [4, '4★ & above'], [3, '3★ & above']]} /></label>
+              <label class="check"><input type="checkbox" name="pet" value="1" checked={f.pet} /> Pet-friendly</label>
+            </div>
+          </details>
+          {f.theme && !['honeymoon', 'friends'].includes(f.theme) && <input type="hidden" name="theme" value={f.theme} />}
           {f.q && <input type="hidden" name="q" value={f.q} />}
-          <input type="hidden" name="sort" value={f.sort} />
-          <button class="btn">Apply filters</button>
-          <a href={listBase} class="muted small">Clear all</a>
+          {f.sort && f.sort !== 'recommended' && <input type="hidden" name="sort" value={f.sort} />}
+          {view === 'map' && <input type="hidden" name="view" value="map" />}
+          <button class="btn fp-submit">Show matching stays</button>
         </form>
       </aside>
 
@@ -419,6 +463,17 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
           <input name="ai" maxlength={200} value={understood ?? ''} placeholder="Describe your stay — place, dates, guests, budget, must-haves" aria-label="Describe your stay" required />
           <button class="btn btn-sm">Search</button>
         </form>
+        <div class="results-head">
+          <h2 class="landing-results-title">Explore stays in {landing ? landing.page.name : f.destination ? f.destination.replace(/, Kerala$/, '') : 'Kerala'} <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'}</span></h2>
+          <div class="results-tools">
+            <label for="filters-toggle" class="btn btn-sm btn-outline filters-open">Filters{chips.length ? ` (${chips.length})` : ''}</label>
+            <form method="get" action="/search" class="inline sort-form">
+              {[...baseParams.entries()].filter(([k]) => k !== 'sort').map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+              <label class="sort-label"><span>Sort by</span><Select name="sort" value={f.sort} class="autosubmit" options={[['recommended', 'Recommended'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['rating', 'Rating'], ['newest', 'Newest']]} /></label>
+            </form>
+            <a class="btn btn-sm btn-outline" href={listHref(mapParams)}>{view === 'map' ? '☰ List view' : '📍 Map view'}</a>
+          </div>
+        </div>
         {chips.length > 0 && (
           <div class="filter-chips" aria-label="Your search">
             {understood && <span class="muted small">We understood:</span>}
@@ -426,7 +481,8 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
             <a class="small" href={listBase}>Clear all</a>
           </div>
         )}
-        {!f.checkIn && results.length > 0 && (
+        {/* The search page has dates in its top bar; destination pages keep this prompt below their banner. */}
+        {landing && !f.checkIn && results.length > 0 && (
           <form method="get" action="/search" class="add-dates">
             {[...baseParams.entries()].filter(([k]) => k !== 'checkIn' && k !== 'checkOut').map(([k, v]) => <input type="hidden" name={k} value={v} />)}
             <span class="small"><strong>Add your dates</strong> to check rates and request availability:</span>
@@ -435,16 +491,7 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
             <button class="btn btn-sm">Check rates</button>
           </form>
         )}
-        {landing && <h2 class="landing-results-title">Explore stays in {landing.page.name} <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'}</span></h2>}
-        <div class="results-bar">
-          <label for="filters-toggle" class="btn btn-sm btn-outline filters-open">Filters</label>
-          <span class="muted">{results.length} stay{results.length === 1 ? '' : 's'} · <a href="/stays">All stays A–Z</a></span>
-          <form method="get" action="/search" class="inline sort-form">
-            {[...baseParams.entries()].filter(([k]) => k !== 'sort').map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-            <Select name="sort" value={f.sort} class="autosubmit" options={[['recommended', 'Recommended'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['rating', 'Rating'], ['newest', 'Newest']]} />
-          </form>
-          <a class="btn btn-sm btn-outline" href={listHref(mapParams)}>{view === 'map' ? 'List view' : 'Map view'}</a>
-        </div>
+        <p class="muted small results-count">{results.length} stay{results.length === 1 ? '' : 's'} · <a href="/stays">All stays A–Z</a></p>
 
         {view === 'map' && (
           <>

@@ -147,8 +147,32 @@ describe('destination page search wording and private pool filter', () => {
     const html = await (await f.req('/search?private_pool=1')).text()
     expect(html).toContain('Private pool')
     expect(html).toContain('>1 stay · ')
-    const all = await (await f.req('/search')).text()
+    f.db.prepare("UPDATE destinations SET page_enabled = 1 WHERE slug = 'munnar'").run()
+    const all = await (await f.req('/destinations/munnar')).text()
     expect(all).toContain('to check rates and request availability')
     expect(all).not.toContain('free rooms')
+  })
+})
+
+describe('simplified filter panel', () => {
+  it('renders the panel sections and turns its simple choices into clean filter URLs', async () => {
+    const f = appFixture()
+    const html = await (await f.req('/search')).text()
+    for (const s of ['Budget per night', 'Stay type', 'Travelling with', '>Pool<', 'More filters', 'Show matching stays', 'form="search-form"']) expect(html).toContain(s)
+    const r = await f.req('/search?destination=&checkIn=&checkOut=&guests=2&rooms=&priceMin=&priceMax=6000&type=&with=couple&pool=private&kw=&meal=&rating=')
+    expect(r.status).toBe(302)
+    expect(r.headers.get('location')).toBe('/search?guests=2&priceMax=6000&theme=honeymoon&private_pool=1')
+    expect((await f.req('/search?with=family&pool=shared')).headers.get('location')).toBe('/search?facility=pool&family=1')
+    // The chosen options show as selected on the result page.
+    const page = await (await f.req('/search?theme=honeymoon&private_pool=1')).text()
+    expect(page).toMatch(/value="couple" checked/)
+    expect(page).toMatch(/value="private" checked/)
+  })
+
+  it('keeps a destination page on its own URL when its filters are applied', async () => {
+    const f = appFixture()
+    f.db.prepare("UPDATE destinations SET page_enabled = 1 WHERE slug = 'munnar'").run()
+    const r = await f.req('/search?destination=Munnar%2C+Kerala&priceMin=&priceMax=&type=villa&with=&pool=')
+    expect(r.headers.get('location')).toBe('/destinations/munnar?type=villa')
   })
 })

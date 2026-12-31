@@ -260,6 +260,14 @@ export function filtersFromQuery(q: Record<string, string | string[] | undefined
     privatePool: one('private_pool') === '1' || undefined,
     sort: (SORTS as readonly string[]).includes(one('sort') ?? '') ? (one('sort') as Sort) : undefined,
   }
+  // The filter panel's simple choices ("Travelling with", "Pool") map onto the normal filters.
+  const travel = one('with')
+  if (travel === 'couple') f.theme = 'honeymoon'
+  else if (travel === 'family') f.family = true
+  else if (travel === 'friends' || travel === 'group') f.theme = 'friends'
+  const pool = one('pool')
+  if (pool === 'private') f.privatePool = true
+  else if (pool === 'shared' && !f.facilities?.includes('pool')) f.facilities = [...(f.facilities ?? []), 'pool']
   if (f.checkIn && f.checkOut && f.checkOut <= f.checkIn) f.checkOut = undefined
   for (const k of Object.keys(f) as (keyof SearchFilters)[]) if (f[k] === undefined) delete f[k]
   return f
