@@ -651,7 +651,15 @@ code { overflow-wrap: anywhere; }
 @media(max-width:650px) { .area-public .topbar-in { min-height:75px; }.area-public .topnav { background:#fff; }.nav-panel { position:static;box-shadow:none;width:100%; }.hero-copy { width:100%;padding-top:50px;min-height:255px; }.reference-hero { padding-top:75px;background:linear-gradient(#ffe8c780,#ffe8c7c9),url('/design/sunset.webp') center/cover; }.reference-hero h1 { font-size:40px; }.reference-hero h1 em { font-size:42px; }.reference-search { margin:15px 10px; }.reference-search>.field { padding:0 7px; }.trust-strip { display:grid;grid-template-columns:1fr 1fr;gap:10px; }.popular-stays h2 { font-size:27px; }.popular-stays .row-between { align-items:start;gap:10px; }.popular-stays .row-between .btn { font-size:11px; }.stay-carousel .pcard { flex-basis:85%; }.carousel-arrow { display:none; }.destination-hero .wrap { padding-left:16px; }.destination-hero h1 { font-size:56px; }.area-public .search-page { grid-template-columns:1fr; }.area-public .results>.grid-3 { grid-template-columns:1fr; }.trip-layout { grid-template-columns:1fr; }.trip-photo { display:none; }.trip-content { padding:20px; }.trip-actions { flex-direction:column; }.stay-dialog { width:94vw; }.dialog-close { right:0; }.embedded-stay .gallery { height:190px; } }
 @media(prefers-reduced-motion:no-preference) { [data-stay-track] { scroll-behavior:smooth; } }
 /* Destination landing pages (/destinations/<slug>): slim title, compact search, stay types, listings, guide. */
-.landing-head { background:#fbf6ec;padding:22px 0 14px; }
+.landing-head { background:#fbf6ec;padding:22px 0 18px;position:relative;overflow:visible; }
+.landing-head.has-banner { background:#123524;padding:46px 0 34px;color:#fff; }
+.landing-head-bg { position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0; }
+.landing-head.has-banner::before { content:'';position:absolute;inset:0;z-index:0;background:linear-gradient(90deg,#0b1f15cc 0%,#0b1f1580 50%,#0b1f1526 100%); }
+.landing-head .wrap { position:relative;z-index:1; }
+.landing-head.has-banner h1 { color:#fff;font-size:clamp(28px,4vw,46px); }
+.landing-head.has-banner .landing-tagline { color:#eef3ef;font-size:17px;margin-bottom:22px; }
+.landing-head .search-bar { margin:18px 0 0;max-width:none; }
+.landing-head.has-banner .sb-hint { color:#eef3ef; }
 .area-public .landing-head .wrap { max-width:1400px; }
 .landing-head h1 { font:700 clamp(24px,3vw,32px)/1.2 Georgia,serif;margin:0;color:#163d27; }
 .landing-tagline { margin:4px 0 0;color:#4d5853;font-size:15px; }

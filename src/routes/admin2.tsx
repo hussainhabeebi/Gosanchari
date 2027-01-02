@@ -636,7 +636,7 @@ admin2Routes.get('/admin/destinations/:id', requirePerm('manage_content'), async
       <section class="card stack">
         <h2>2. Landing page <span class="muted small">{destinationPath(d.slug)}</span></h2>
         <label class="check dest-live"><input type="checkbox" name="page_enabled" value="1" checked={!!d.page_enabled} /> <span><strong>Page is live</strong><br /><span class="muted small">Visible to visitors and Google. Leave off while you prepare it, and use Preview to check.</span></span></label>
-        <Field label="Share image (shown when the page is shared on WhatsApp, Facebook or Google; wide, at least 1600 px)"><div class="row">{d.banner && <img class="thumb" src={mediaUrl(d.banner, 240)} alt="" />}<input type="file" name="banner_upload" accept="image/*" /></div><input type="hidden" name="banner" value={d.banner ?? ''} /></Field>
+        <Field label="Banner photo (behind the heading and search bar; wide, at least 1600 px)"><div class="row">{d.banner && <img class="thumb" src={mediaUrl(d.banner, 240)} alt="" />}<input type="file" name="banner_upload" accept="image/*" /></div><input type="hidden" name="banner" value={d.banner ?? ''} /></Field>
         <div class="grid grid-2">
           <Field label="Heading (H1)"><input name="h1" value={d.h1 ?? ''} maxlength={90} placeholder={`Resorts & Stays in ${d.name}`} /></Field>
           <Field label="Line under the heading"><input name="tagline" value={d.tagline ?? ''} maxlength={160} placeholder="e.g. Find your perfect hill-station getaway" /></Field>

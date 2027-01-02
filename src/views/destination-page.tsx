@@ -1,5 +1,5 @@
 // Destination landing page sections around the normal search results (routes/public.tsx searchPage).
-import type { FC } from 'hono/jsx'
+import type { Child, FC } from 'hono/jsx'
 import type { DestinationFaq, DestinationPage, StayCategory } from '../lib/destination-pages'
 import { contentBlocks, destinationPath } from '../lib/destination-pages'
 import { faqSchema } from '../lib/property-seo'
@@ -25,13 +25,15 @@ export interface LandingExtras {
 
 type Props = { landing: { page: DestinationPage; entry: PublicDestination; preview: boolean }; extra: LandingExtras }
 
-// A slim title strip (the page's H1 for Google) above the shared compact search bar.
-export const LandingTop: FC<Props & { f: SearchFilters }> = ({ landing: { page, preview }, extra }) => (
-  <section class="landing-head">
+// Banner photo behind the page's H1 and the compact search bar.
+export const LandingTop: FC<Props & { f: SearchFilters; searchBar?: Child }> = ({ landing: { page, preview }, extra, searchBar }) => (
+  <section class={`landing-head${extra.banner ? ' has-banner' : ''}`}>
+    {extra.banner && <img class="landing-head-bg" src={mediaUrl(extra.banner, 1600, extra.transform)} alt="" width="1600" height="500" fetchpriority="high" />}
     <div class="wrap">
       {preview && <p class="landing-preview" role="status">Preview: this page is off and hidden from Google. Switch it on in Admin → Content → Destinations.</p>}
       <h1>{page.h1?.trim() || `Resorts & Stays in ${page.name}`}</h1>
       <p class="landing-tagline">{page.tagline?.trim() || page.blurb?.trim() || `${extra.count} handpicked stays. Compare prices and enquire on WhatsApp.`}</p>
+      {searchBar}
     </div>
   </section>
 )

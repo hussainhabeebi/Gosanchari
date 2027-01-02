@@ -395,8 +395,9 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
     noindex: filteredSearch || landing.preview,
     image: extra.banner ? new URL(mediaUrl(extra.banner, 1200), c.env.SITE_URL).href : undefined,
   } : { title: f.destination ? `Stays in ${f.destination}` : 'Find a stay', description: `Homestays, villas, resorts and houseboats${f.destination ? ' in ' + f.destination : ' in Kerala'}.`, canonical: filteredSearch ? undefined : canonicalSearch.href, noindex: filteredSearch }
-  return page(c, { ...meta, nav: landing ? 'stays' : undefined, hideJourneyBanner: !!landing, head: view === 'map' ? <LeafletHead /> : undefined }, (
-    <>{landing && extra ? <LandingTop landing={landing} extra={extra} f={f} /> : <section class="destination-hero"><div class="wrap"><span class="eyebrow">DESTINATION</span><h1>{f.destination || (f.kw ? `“${f.kw}”` : 'Kerala')}</h1><p>MISTY MOUNTAINS, ENDLESS MEMORIES</p></div></section>}<div class="wrap search-page">
+  // One compact search bar (its fields belong to the filter form): inside the banner on destination pages.
+  const searchBar = (
+    <>
       <div class="search-bar" role="search">
         <label class="sb-field sb-dest"><span>Destination</span>
           <select name="destination" form="search-form">{[['', 'Anywhere in Kerala'] as [string, string], ...dests.map((d) => [d, d] as [string, string])].map(([v, l]) => <option value={v} selected={v === (f.destination ?? '')}>{l}</option>)}</select>
@@ -415,6 +416,11 @@ async function searchPage(c: Context<AppEnv>, landing?: Landing) {
           </details>
         )}
       </div>
+    </>
+  )
+  return page(c, { ...meta, nav: landing ? 'stays' : undefined, hideJourneyBanner: !!landing, head: view === 'map' ? <LeafletHead /> : undefined }, (
+    <>{landing && extra ? <LandingTop landing={landing} extra={extra} f={f} searchBar={searchBar} /> : <section class="destination-hero"><div class="wrap"><span class="eyebrow">DESTINATION</span><h1>{f.destination || (f.kw ? `“${f.kw}”` : 'Kerala')}</h1><p>MISTY MOUNTAINS, ENDLESS MEMORIES</p></div></section>}<div class="wrap search-page">
+      {!landing && searchBar}
       {!f.checkIn && <p class="sb-hint muted small">Add your dates to check rates and request availability.</p>}
       {landing && extra && <LandingTypes landing={landing} extra={extra} />}
       <div class="results-head">
