@@ -48,6 +48,8 @@ function fixture(){
   const db=new DatabaseSync(':memory:')
   for(const file of readdirSync('migrations').filter((f:string)=>f.endsWith('.sql')).sort()) db.exec(readFileSync('migrations/'+file,'utf8'))
   db.exec(readFileSync('seed/seed.sql','utf8'))
+  // The demo "Christmas & New Year +25%" rule is created for the current year; these cases price Christmas 2026.
+  db.exec("UPDATE season_rates SET start_date='2026-12-20', end_date='2026-12-31' WHERE name='Christmas & New Year' AND property_id IS NULL")
   const user=db.prepare("SELECT * FROM users WHERE role='admin' LIMIT 1").get()
   const id=Number(db.prepare("INSERT INTO properties(slug,name,type,destination,status) VALUES('common-peak-test','Common peak test','resort','Munnar','live')").run().lastInsertRowid)
   const rooms=['Room A','Room B'].map(name=>Number(db.prepare('INSERT INTO rooms(property_id,name,base_rate,staff_rate,net_rate) VALUES(?,?,7000,5432,4321)').run(id,name).lastInsertRowid))

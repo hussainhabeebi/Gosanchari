@@ -176,3 +176,31 @@ describe('simplified filter panel', () => {
     expect(r.headers.get('location')).toBe('/destinations/munnar?type=villa')
   })
 })
+
+describe('destination page layout', () => {
+  it('has one compact search bar, stay types with different photos, listings next, and the intro in the travel guide', async () => {
+    const f = appFixture()
+    f.db.prepare("UPDATE destinations SET page_enabled = 1, intro = 'A long introduction about Munnar.', content = 'Guide text.' WHERE slug = 'munnar'").run()
+    const html = await (await f.req('/destinations/munnar')).text()
+    expect(html.match(/class="search-bar"/g)).toHaveLength(1)
+    expect(html).toContain('✨ AI Search')
+    expect(html).not.toContain('class="ai-search search-top"')
+    const types = html.indexOf('Explore by stay type'), list = html.indexOf('Explore stays in Munnar'), guide = html.indexOf('Munnar travel guide')
+    expect(types).toBeGreaterThan(0)
+    expect(list).toBeGreaterThan(types)
+    // The introduction is still on the page for Google, but in the travel guide below the listings.
+    const intro = html.indexOf('A long introduction about Munnar.')
+    expect(intro).toBeGreaterThan(guide)
+    expect(guide).toBeGreaterThan(list)
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1)
+  })
+})
+
+describe('tile photos', () => {
+  it('picks a fitting photo per tile and never repeats one', async () => {
+    const { tilePhotos } = await import('../src/lib/destination-pages')
+    const cats = [{ key: 'private_pool', ids: [1, 2] }, { key: 'honeymoon', ids: [1, 2] }, { key: 'family', ids: [1] }] as any
+    const photos = [{ property_id: 1, r2_key: 'a-facade', category: 'facade' }, { property_id: 1, r2_key: 'a-pool', category: 'pool' }, { property_id: 2, r2_key: 'b-room', category: 'room' }, { property_id: 1, r2_key: 'a-common', category: 'common' }]
+    expect(tilePhotos(cats, photos).map((c: any) => c.photo)).toEqual(['a-pool', 'b-room', 'a-common'])
+  })
+})

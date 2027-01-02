@@ -1840,3 +1840,16 @@ function gsPublicComparisonRate(value) {
   // Images that failed before this script ran.
   document.querySelectorAll('img[data-fallback]').forEach(function (img) { if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) next(img) })
 })();
+
+// Compact header while scrolling (public pages): one class on <html>, updated at most once per frame.
+(function () {
+  if (typeof window === 'undefined' || !window.addEventListener) return
+  var root = document.documentElement, ticking = false, on = false
+  function update() {
+    ticking = false
+    var next = window.scrollY > 40
+    if (next !== on) { on = next; root.classList.toggle('is-scrolled', on) }
+  }
+  window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(update) } }, { passive: true })
+  update()
+})();

@@ -89,6 +89,8 @@ export interface StayCategory {
   photo: string | null
   /** Extra detail under the count, e.g. the budget limit. */
   note?: string
+  /** Matching stays, best rated first (used to pick a fitting, different photo per tile). */
+  ids?: number[]
 }
 
 /** Stay categories with at least one live stay, counted from the same rows the search shows. */
@@ -113,7 +115,45 @@ export function stayCategories(rows: PropertyCard[], budget = 4000): StayCategor
   return defs.map((d) => {
     const hits = rows.filter(d.test)
     // The tile photo is the best-rated matching stay's cover (never a name).
-    const best = [...hits].sort((a, b) => (b.rating_avg || 0) - (a.rating_avg || 0)).find((r) => r.photo)
-    return { key: d.key, label: d.label, query: d.query, count: hits.length, photo: best?.photo ?? null, type: d.type, note: d.note }
+    const ranked = [...hits].sort((a, b) => (b.rating_avg || 0) - (a.rating_avg || 0))
+    const best = ranked.find((r) => r.photo)
+    return { key: d.key, label: d.label, query: d.query, count: hits.length, photo: best?.photo ?? null, type: d.type, note: d.note, ids: ranked.map((r) => r.id) }
   }).filter((c) => c.count > 0 && !(c.type && c.count === rows.length && rows.length > 2)).map(({ type: _t, ...c }) => c)
+}
+
+/** Photo categories that suit each stay-type tile, best first. */
+const TILE_PHOTO_CATEGORIES: Record<string, string[]> = {
+  private_pool: ['pool'], pool: ['pool'], honeymoon: ['room', 'view'], family: ['common', 'facade'], budget: ['facade', 'room'],
+  nature: ['view', 'common'], luxury: ['pool', 'room', 'facade'], villa: ['facade'], cottage: ['facade'], homestay: ['facade'], pet: ['common', 'facade'],
+}
+
+/**
+ * A different, fitting photo for each tile (e.g. a pool photo for Private Pool Villas): from the tile's own stays,
+ * best rated first, preferring the photo categories that suit it and never reusing a photo (or, if possible, a stay)
+ * already shown on an earlier tile.
+ */
+export function tilePhotos(categories: StayCategory[], photos: { property_id: number; r2_key: string; category: string }[]): StayCategory[] {
+  const byStay = new Map<number, { r2_key: string; category: string }[]>()
+  for (const ph of photos) byStay.set(ph.property_id, [...(byStay.get(ph.property_id) ?? []), ph])
+  const usedPhotos = new Set<string>(), usedStays = new Set<number>()
+  return categories.map((cat) => {
+    const ids = cat.ids ?? []
+    const prefs = TILE_PHOTO_CATEGORIES[cat.key] ?? []
+    const pick = (stayOk: (id: number) => boolean, catOk: (c: string) => boolean) => {
+      for (const id of ids) {
+        if (!stayOk(id)) continue
+        const ph = (byStay.get(id) ?? []).find((p) => catOk(p.category) && !usedPhotos.has(p.r2_key))
+        if (ph) return { id, key: ph.r2_key }
+      }
+      return null
+    }
+    const fresh = (id: number) => !usedStays.has(id)
+    const chosen = prefs.map((pc) => pick(fresh, (c) => c === pc)).find(Boolean)
+      ?? pick(fresh, () => true)
+      ?? prefs.map((pc) => pick(() => true, (c) => c === pc)).find(Boolean)
+      ?? pick(() => true, () => true)
+    if (!chosen) return cat
+    usedPhotos.add(chosen.key); usedStays.add(chosen.id)
+    return { ...cat, photo: chosen.key }
+  })
 }

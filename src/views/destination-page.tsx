@@ -7,7 +7,6 @@ import { mediaUrl } from '../lib/integrations'
 import type { PublicDestination } from '../lib/public-destinations'
 import type { SearchFilters } from '../lib/search'
 import type { PropertyCard } from '../lib/types'
-import { todayIST } from '../lib/util'
 import { jsonScript } from './components'
 
 export interface LandingExtras {
@@ -26,40 +25,34 @@ export interface LandingExtras {
 
 type Props = { landing: { page: DestinationPage; entry: PublicDestination; preview: boolean }; extra: LandingExtras }
 
-export const LandingTop: FC<Props & { f: SearchFilters }> = ({ landing: { page, entry, preview }, extra, f }) => {
+// A slim title strip (the page's H1 for Google) above the shared compact search bar.
+export const LandingTop: FC<Props & { f: SearchFilters }> = ({ landing: { page, preview }, extra }) => (
+  <section class="landing-head">
+    <div class="wrap">
+      {preview && <p class="landing-preview" role="status">Preview: this page is off and hidden from Google. Switch it on in Admin → Content → Destinations.</p>}
+      <h1>{page.h1?.trim() || `Resorts & Stays in ${page.name}`}</h1>
+      <p class="landing-tagline">{page.tagline?.trim() || page.blurb?.trim() || `${extra.count} handpicked stays. Compare prices and enquire on WhatsApp.`}</p>
+    </div>
+  </section>
+)
+
+// "Explore by stay type": six tiles, each with its own fitting photo, opening the filtered list on this page.
+export const LandingTypes: FC<Props> = ({ landing: { page }, extra }) => {
   const path = destinationPath(page.slug)
-  const today = todayIST()
+  if (!extra.categories.length) return null
   return (
-    <>
-      <section class={`landing-hero${extra.banner ? '' : ' landing-hero-plain'}`}>
-        {extra.banner && <img class="landing-hero-bg" src={mediaUrl(extra.banner, 1600, extra.transform)} alt="" width="1600" height="600" fetchpriority="high" />}
-        <div class="wrap landing-hero-in">
-          {preview && <p class="landing-preview" role="status">Preview: this page is off and hidden from Google. Switch it on in Admin → Content → Destinations.</p>}
-          <h1>{page.h1?.trim() || `Resorts & Stays in ${page.name}`}</h1>
-          <p class="landing-tagline">{page.tagline?.trim() || page.blurb?.trim() || `${extra.count} handpicked stays. Compare prices and enquire on WhatsApp.`}</p>
-          <form method="get" action="/search" class="landing-search" aria-label={`Search stays in ${page.name}`}>
-            <input type="hidden" name="destination" value={entry.label} />
-            <label><span>Check-in</span><input type="date" name="checkIn" value={f.checkIn} min={today} /></label>
-            <label><span>Check-out</span><input type="date" name="checkOut" value={f.checkOut} min={today} /></label>
-            <label><span>Guests</span><input type="number" name="guests" min="1" max="40" value={f.guests ?? ''} placeholder="2" /></label>
-            <button class="btn">Find stays</button>
-          </form>
-        </div>
-      </section>
-      <div class="wrap landing-top">
-        {extra.categories.length > 0 && (
-          <nav class="landing-cats" aria-label={`Popular stay types in ${page.name}`}>
-            {extra.categories.slice(0, 6).map((cat) => (
-              <a class="landing-cat" href={`${path}?${cat.query}`}>
-                <img src={mediaUrl(cat.photo, 400, extra.transform)} alt="" loading="lazy" width="400" height="300" />
-                <span><strong>{cat.label}</strong><small>{cat.count} stay{cat.count === 1 ? '' : 's'}{cat.note ? ` · ${cat.note}` : ''}</small></span>
-              </a>
-            ))}
-          </nav>
-        )}
-        {page.intro?.trim() && <p class="landing-intro">{page.intro.trim()}</p>}
-      </div>
-    </>
+    <section class="landing-types" aria-labelledby="stay-types-title">
+      <div class="landing-types-head"><h2 id="stay-types-title">Explore by stay type</h2><p>Handpicked stays in {page.name} for every kind of traveller.</p></div>
+      <nav class="landing-cats" aria-label={`Stay types in ${page.name}`}>
+        {extra.categories.slice(0, 6).map((cat) => (
+          <a class="landing-cat" href={`${path}?${cat.query}`}>
+            <img src={mediaUrl(cat.photo, 500, extra.transform)} alt="" loading="lazy" width="500" height="330" />
+            <strong>{cat.label}</strong>
+            <small>{cat.count} stay{cat.count === 1 ? '' : 's'}{cat.note ? ` ${cat.note}` : ''}</small>
+          </a>
+        ))}
+      </nav>
+    </section>
   )
 }
 
@@ -88,9 +81,10 @@ export const LandingBottom: FC<Props> = ({ landing: { page, preview }, extra }) 
           <a class="btn btn-outline" href={`/enquiry?destination=${encodeURIComponent(name)}`}>Send an enquiry</a>
         </div>
       </section>
-      {blocks.length > 0 && (
+      {(blocks.length > 0 || page.intro?.trim()) && (
         <section class="landing-content">
           <h2>{name} travel guide</h2>
+          {page.intro?.trim() && <p class="landing-intro">{page.intro.trim()}</p>}
           {blocks.map((b) => (b.h ? <h3>{b.h}</h3> : <p>{b.p}</p>))}
         </section>
       )}
